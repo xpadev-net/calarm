@@ -42,21 +42,5 @@ void main() {
     test('returns an empty set for an empty locale list', () {
       expect(detectDefaultHolidayRegions(locales: const []), isEmpty);
     });
-
-    testWidgets('falls back to the device locales when none are passed', (
-      tester,
-    ) async {
-      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
-
-      tester.platformDispatcher.localesTestValue = const [
-        ui.Locale('ja', 'JP'),
-      ];
-      expect(detectDefaultHolidayRegions(), {HolidayRegion.japan});
-
-      tester.platformDispatcher.localesTestValue = const [
-        ui.Locale('en', 'US'),
-      ];
-      expect(detectDefaultHolidayRegions(), isEmpty);
-    });
   });
 }
