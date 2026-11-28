@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/time/time.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../model/week_calendar_interaction.dart';
+import 'week_calendar_block_inputs.dart';
 import 'week_calendar_draft.dart';
 import 'week_calendar_gestures.dart';
 import 'week_calendar_grid_widgets.dart';
@@ -291,18 +292,20 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
   // unchanged.
   List<WeekCalendarWakePlanBlock>? _cachedBlocks;
   WeekRange? _cachedBlocksWeek;
-  List<WakePlan>? _cachedBlocksPlans;
-  Set<CalendarDay>? _cachedBlocksHolidays;
-  Map<String, List<WakePlanOccurrenceException>>? _cachedBlocksExceptions;
+  WeekCalendarBlockInputs? _cachedBlockInputs;
 
   List<WeekCalendarWakePlanBlock> _blocksForWeek() {
     final cached = _cachedBlocks;
+    final inputs = _cachedBlockInputs;
     if (cached != null &&
+        inputs != null &&
         _cachedBlocksWeek?.start == widget.week.start &&
         _cachedBlocksWeek?.visibleDays == widget.week.visibleDays &&
-        identical(_cachedBlocksPlans, widget.wakePlans) &&
-        identical(_cachedBlocksHolidays, widget.holidays) &&
-        identical(_cachedBlocksExceptions, widget.exceptionsByWakePlanId)) {
+        inputs.matches(
+          wakePlans: widget.wakePlans,
+          holidays: widget.holidays,
+          exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+        )) {
       return cached;
     }
     final blocks = weekCalendarWakePlanBlocks(
@@ -313,9 +316,11 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
     );
     _cachedBlocks = blocks;
     _cachedBlocksWeek = widget.week;
-    _cachedBlocksPlans = widget.wakePlans;
-    _cachedBlocksHolidays = widget.holidays;
-    _cachedBlocksExceptions = widget.exceptionsByWakePlanId;
+    _cachedBlockInputs = WeekCalendarBlockInputs(
+      wakePlans: widget.wakePlans,
+      holidays: widget.holidays,
+      exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+    );
     return blocks;
   }
 

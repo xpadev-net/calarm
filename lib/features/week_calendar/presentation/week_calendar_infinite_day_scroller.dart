@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/time/time.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../model/week_calendar_interaction.dart';
+import 'week_calendar_block_inputs.dart';
 import 'week_calendar_draft.dart';
 import 'week_calendar_format.dart';
 import 'week_calendar_gestures.dart';
@@ -390,18 +391,20 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
   List<WeekCalendarWakePlanBlock>? _cachedOverlayBlocks;
   CalendarDay? _cachedOverlayStart;
   int? _cachedOverlayDays;
-  List<WakePlan>? _cachedOverlayPlans;
-  Set<CalendarDay>? _cachedOverlayHolidays;
-  Map<String, List<WakePlanOccurrenceException>>? _cachedOverlayExceptions;
+  WeekCalendarBlockInputs? _cachedOverlayInputs;
 
   List<WeekCalendarWakePlanBlock> _overlayBlocksFor(WeekRange window) {
     final cached = _cachedOverlayBlocks;
+    final inputs = _cachedOverlayInputs;
     if (cached != null &&
+        inputs != null &&
         _cachedOverlayStart == window.start &&
         _cachedOverlayDays == window.visibleDays &&
-        identical(_cachedOverlayPlans, widget.wakePlans) &&
-        identical(_cachedOverlayHolidays, widget.holidays) &&
-        identical(_cachedOverlayExceptions, widget.exceptionsByWakePlanId)) {
+        inputs.matches(
+          wakePlans: widget.wakePlans,
+          holidays: widget.holidays,
+          exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+        )) {
       return cached;
     }
     final blocks = weekCalendarWakePlanOverlayBlocks(
@@ -414,9 +417,11 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
     _cachedOverlayBlocks = blocks;
     _cachedOverlayStart = window.start;
     _cachedOverlayDays = window.visibleDays;
-    _cachedOverlayPlans = widget.wakePlans;
-    _cachedOverlayHolidays = widget.holidays;
-    _cachedOverlayExceptions = widget.exceptionsByWakePlanId;
+    _cachedOverlayInputs = WeekCalendarBlockInputs(
+      wakePlans: widget.wakePlans,
+      holidays: widget.holidays,
+      exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+    );
     return blocks;
   }
 
