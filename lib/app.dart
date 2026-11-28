@@ -55,6 +55,14 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
     super.dispose();
   }
 
+  // NOTE: refreshing the alarm health on resume bumps
+  // `capabilityRevision` even when the capability itself is unchanged, and
+  // that bump is what queues `reconcileSchedules` (see `_queueReconciliation`).
+  // This is intentional, not redundant work: weekly plans only schedule a
+  // short rolling window of occurrences (7 days, 21 with holiday skipping),
+  // and nothing else periodically extends it for a session kept alive across
+  // days. Do not make the revision bump conditional on a capability change
+  // without giving the horizon top-up its own trigger.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
