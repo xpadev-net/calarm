@@ -285,14 +285,43 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
     _appliedRecenterRequest = widget.recenterRequest;
   }
 
-  @override
-  Widget build(BuildContext context) {
+  // Blocks depend only on the week and plan data, not on pinch / draft /
+  // scroll state, so reuse the last result across the many setState-driven
+  // rebuilds (every pinch update, draft drag, ...) while the inputs are
+  // unchanged.
+  List<WeekCalendarWakePlanBlock>? _cachedBlocks;
+  WeekRange? _cachedBlocksWeek;
+  List<WakePlan>? _cachedBlocksPlans;
+  Set<CalendarDay>? _cachedBlocksHolidays;
+  Map<String, List<WakePlanOccurrenceException>>? _cachedBlocksExceptions;
+
+  List<WeekCalendarWakePlanBlock> _blocksForWeek() {
+    final cached = _cachedBlocks;
+    if (cached != null &&
+        _cachedBlocksWeek?.start == widget.week.start &&
+        _cachedBlocksWeek?.visibleDays == widget.week.visibleDays &&
+        identical(_cachedBlocksPlans, widget.wakePlans) &&
+        identical(_cachedBlocksHolidays, widget.holidays) &&
+        identical(_cachedBlocksExceptions, widget.exceptionsByWakePlanId)) {
+      return cached;
+    }
     final blocks = weekCalendarWakePlanBlocks(
       week: widget.week,
       wakePlans: widget.wakePlans,
       holidays: widget.holidays,
       exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
     );
+    _cachedBlocks = blocks;
+    _cachedBlocksWeek = widget.week;
+    _cachedBlocksPlans = widget.wakePlans;
+    _cachedBlocksHolidays = widget.holidays;
+    _cachedBlocksExceptions = widget.exceptionsByWakePlanId;
+    return blocks;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = _blocksForWeek();
     final snapIntervalMinutes = weekCalendarTapSnapIntervalMinutes(
       _displayHourHeight,
     );

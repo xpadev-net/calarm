@@ -274,7 +274,12 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
                           child: ClipRect(
                             child: ValueListenableBuilder<double>(
                               valueListenable: _axisOffset,
-                              builder: (context, offset, _) {
+                              // Not rebuilt on every scroll tick: only the
+                              // Positioned offset changes.
+                              child: WeekCalendarTimeAxis(
+                                hourHeight: widget.hourHeight,
+                              ),
+                              builder: (context, offset, axis) {
                                 return Stack(
                                   children: [
                                     Positioned(
@@ -284,9 +289,7 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
                                       height:
                                           widget.hourHeight *
                                           TimeOfDayMinutes.hoursPerDay,
-                                      child: WeekCalendarTimeAxis(
-                                        hourHeight: widget.hourHeight,
-                                      ),
+                                      child: axis!,
                                     ),
                                   ],
                                 );
