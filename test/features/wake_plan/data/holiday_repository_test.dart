@@ -267,11 +267,11 @@ void main() {
       );
 
       await repository.refreshIfStale(HolidayRegion.japan);
-      expect(await repository.holidaysFor(HolidayRegion.japan), isEmpty);
+      expect(fetchCount, 1);
 
       await repository.refreshIfStale(HolidayRegion.japan);
 
-      expect(fetchCount, greaterThanOrEqualTo(2));
+      expect(fetchCount, 2);
       expect(await repository.holidaysFor(HolidayRegion.japan), isNotEmpty);
     });
 
