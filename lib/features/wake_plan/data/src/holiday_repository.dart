@@ -81,7 +81,11 @@ class HolidayRepository {
   Future<void> refreshIfStale(HolidayRegion region) {
     return _inFlightStaleRefreshes[region.code] ??= _refreshIfStale(
       region,
-    ).whenComplete(() => _inFlightStaleRefreshes.remove(region.code));
+    ).whenComplete(() {
+      // A block body on purpose: returning `remove`'s result (this very
+      // future) from the callback would make it wait on itself forever.
+      _inFlightStaleRefreshes.remove(region.code);
+    });
   }
 
   Future<void> _refreshIfStale(HolidayRegion region) async {
