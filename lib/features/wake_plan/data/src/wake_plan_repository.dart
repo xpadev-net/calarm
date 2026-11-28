@@ -221,6 +221,30 @@ class WakePlanRepository {
         .toList(growable: false);
   }
 
+  /// Loads the occurrence exceptions for every id in [wakePlanIds] with a
+  /// single query, grouped by wake-plan id. Every requested id is present in
+  /// the result, with an empty list when it has no exceptions.
+  Future<Map<String, List<WakePlanOccurrenceException>>>
+  fetchExceptionsForPlans(Iterable<String> wakePlanIds) async {
+    final ids = wakePlanIds.toSet();
+    final grouped = <String, List<WakePlanOccurrenceException>>{
+      for (final id in ids) id: <WakePlanOccurrenceException>[],
+    };
+    if (ids.isEmpty) {
+      return grouped;
+    }
+    final query = _database.select(_database.wakePlanOccurrenceExceptionRows)
+      ..where((row) => row.wakePlanId.isIn(ids));
+    final rows = await query.get();
+    for (final exception
+        in rows
+            .map(_tryOccurrenceExceptionFromRow)
+            .whereType<WakePlanOccurrenceException>()) {
+      grouped[exception.wakePlanId]?.add(exception);
+    }
+    return grouped;
+  }
+
   Future<void> saveOccurrenceException(WakePlanOccurrenceException exception) {
     return _database
         .into(_database.wakePlanOccurrenceExceptionRows)
