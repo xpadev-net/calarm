@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/time/time.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../model/week_calendar_interaction.dart';
+import 'week_calendar_block_inputs.dart';
 import 'week_calendar_draft.dart';
 import 'week_calendar_gestures.dart';
 import 'week_calendar_grid_widgets.dart';
@@ -285,14 +286,47 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
     _appliedRecenterRequest = widget.recenterRequest;
   }
 
-  @override
-  Widget build(BuildContext context) {
+  // Blocks depend only on the week and plan data, not on pinch / draft /
+  // scroll state, so reuse the last result across the many setState-driven
+  // rebuilds (every pinch update, draft drag, ...) while the inputs are
+  // unchanged.
+  List<WeekCalendarWakePlanBlock>? _cachedBlocks;
+  WeekRange? _cachedBlocksWeek;
+  WeekCalendarBlockInputs? _cachedBlockInputs;
+
+  List<WeekCalendarWakePlanBlock> _blocksForWeek() {
+    final cached = _cachedBlocks;
+    final inputs = _cachedBlockInputs;
+    if (cached != null &&
+        inputs != null &&
+        _cachedBlocksWeek?.start == widget.week.start &&
+        _cachedBlocksWeek?.visibleDays == widget.week.visibleDays &&
+        inputs.matches(
+          wakePlans: widget.wakePlans,
+          holidays: widget.holidays,
+          exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+        )) {
+      return cached;
+    }
     final blocks = weekCalendarWakePlanBlocks(
       week: widget.week,
       wakePlans: widget.wakePlans,
       holidays: widget.holidays,
       exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
     );
+    _cachedBlocks = blocks;
+    _cachedBlocksWeek = widget.week;
+    _cachedBlockInputs = WeekCalendarBlockInputs(
+      wakePlans: widget.wakePlans,
+      holidays: widget.holidays,
+      exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+    );
+    return blocks;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = _blocksForWeek();
     final snapIntervalMinutes = weekCalendarTapSnapIntervalMinutes(
       _displayHourHeight,
     );

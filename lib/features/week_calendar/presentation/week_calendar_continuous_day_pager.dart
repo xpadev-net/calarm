@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../core/time/time.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../model/week_calendar_interaction.dart';
+import 'week_calendar_block_inputs.dart';
 import 'week_calendar_draft.dart';
 import 'week_calendar_format.dart';
 import 'week_calendar_gestures.dart';
@@ -424,6 +425,44 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
     );
   }
 
+  // Per-day blocks only depend on the day and the plan data, so reuse them
+  // across the many setState-driven rebuilds (pinch updates, draft drags)
+  // while the inputs are unchanged. The cache is dropped whenever the inputs
+  // change and kept small so it can't grow while scrolling far.
+  static const int _maxCachedDayBlocks = 64;
+  final Map<CalendarDay, List<WeekCalendarWakePlanBlock>> _dayBlocksCache = {};
+  WeekCalendarBlockInputs? _dayBlocksInputs;
+
+  List<WeekCalendarWakePlanBlock> _blocksForDay(CalendarDay day) {
+    final inputs = _dayBlocksInputs;
+    if (inputs == null ||
+        !inputs.matches(
+          wakePlans: widget.wakePlans,
+          holidays: widget.holidays,
+          exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+        )) {
+      _dayBlocksCache.clear();
+      _dayBlocksInputs = WeekCalendarBlockInputs(
+        wakePlans: widget.wakePlans,
+        holidays: widget.holidays,
+        exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+      );
+    }
+    final cached = _dayBlocksCache[day];
+    if (cached != null) {
+      return cached;
+    }
+    if (_dayBlocksCache.length >= _maxCachedDayBlocks) {
+      _dayBlocksCache.clear();
+    }
+    return _dayBlocksCache[day] = weekCalendarWakePlanBlocks(
+      week: WeekRange(start: day, visibleDays: 1),
+      wakePlans: widget.wakePlans,
+      holidays: widget.holidays,
+      exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+    );
+  }
+
   Widget _buildDayItem(CalendarDay day) {
     final week = WeekRange(start: day, visibleDays: 1);
     // `week` is exactly the one on-screen day, right for mapping a tap
@@ -434,12 +473,7 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
     // started or dragged near midnight isn't truncated or shifted entirely
     // into this one day.
     final capWeek = WeekRange(start: day, visibleDays: 2);
-    final blocks = weekCalendarWakePlanBlocks(
-      week: week,
-      wakePlans: widget.wakePlans,
-      holidays: widget.holidays,
-      exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
-    );
+    final blocks = _blocksForDay(day);
     final snapIntervalMinutes = weekCalendarTapSnapIntervalMinutes(
       _displayHourHeight,
     );
