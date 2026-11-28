@@ -1345,6 +1345,42 @@ void main() {
       expect(afterDelete.map((exception) => exception.originalDay), [tuesday]);
     });
 
+    test('fetches exceptions for several plans in one grouped call', () async {
+      await repository.saveWakePlan(buildPlan());
+      await repository.saveWakePlan(buildPlan(id: 'plan-2'));
+      await repository.saveWakePlan(buildPlan(id: 'plan-3'));
+      await repository.saveOccurrenceException(
+        WakePlanOccurrenceException(
+          wakePlanId: 'plan-1',
+          originalDay: monday,
+          type: WakePlanOccurrenceExceptionType.skipped,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await repository.saveOccurrenceException(
+        WakePlanOccurrenceException(
+          wakePlanId: 'plan-2',
+          originalDay: tuesday,
+          type: WakePlanOccurrenceExceptionType.skipped,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      final grouped = await repository.fetchExceptionsForPlans([
+        'plan-1',
+        'plan-2',
+        'plan-3',
+      ]);
+
+      expect(grouped.keys, unorderedEquals(['plan-1', 'plan-2', 'plan-3']));
+      expect(grouped['plan-1']!.single.originalDay, monday);
+      expect(grouped['plan-2']!.single.originalDay, tuesday);
+      expect(grouped['plan-3'], isEmpty);
+      expect(await repository.fetchExceptionsForPlans(const []), isEmpty);
+    });
+
     test('upserts an exception with the same original day', () async {
       await repository.saveWakePlan(buildPlan());
       await repository.saveOccurrenceException(

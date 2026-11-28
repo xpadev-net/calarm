@@ -38,13 +38,9 @@ final weekCalendarWakePlanExceptionsProvider =
     FutureProvider<Map<String, List<WakePlanOccurrenceException>>>((ref) async {
       final wakePlans = await ref.watch(weekCalendarWakePlansProvider.future);
       final repository = await ref.watch(weekCalendarRepositoryProvider.future);
-      final exceptionLists = await Future.wait(
-        wakePlans.map((plan) => repository.fetchExceptionsForPlan(plan.id)),
+      return repository.fetchExceptionsForPlans(
+        wakePlans.map((plan) => plan.id),
       );
-      return {
-        for (var index = 0; index < wakePlans.length; index += 1)
-          wakePlans[index].id: exceptionLists[index],
-      };
     });
 
 class WeekCalendarPlaceholder extends ConsumerStatefulWidget {
