@@ -317,6 +317,7 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
 
   @override
   Widget build(BuildContext context) {
+    final timeAxis = WeekCalendarTimeAxis(hourHeight: _displayHourHeight);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -364,9 +365,7 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
                             right: 0,
                             top: -offset,
                             height: _gridHeight,
-                            child: WeekCalendarTimeAxis(
-                              hourHeight: _displayHourHeight,
-                            ),
+                            child: timeAxis,
                           ),
                         ],
                       );

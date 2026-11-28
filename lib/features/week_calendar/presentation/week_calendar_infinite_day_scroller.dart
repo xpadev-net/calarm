@@ -255,6 +255,10 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
 
   @override
   Widget build(BuildContext context) {
+    // Built once per build() so the per-scroll-frame AnimatedBuilder below
+    // reuses identical widget instances instead of re-creating 25 Text
+    // widgets on every frame.
+    final timeAxis = WeekCalendarTimeAxis(hourHeight: _displayHourHeight);
     return Column(
       children: [
         SizedBox(
@@ -300,18 +304,14 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
                             right: 0,
                             top: -withinDay,
                             height: _dayHeight,
-                            child: WeekCalendarTimeAxis(
-                              hourHeight: _displayHourHeight,
-                            ),
+                            child: timeAxis,
                           ),
                           Positioned(
                             left: 0,
                             right: 0,
                             top: _dayHeight - withinDay,
                             height: _dayHeight,
-                            child: WeekCalendarTimeAxis(
-                              hourHeight: _displayHourHeight,
-                            ),
+                            child: timeAxis,
                           ),
                         ],
                       );
@@ -381,6 +381,43 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
         ),
       ],
     );
+  }
+
+  // Overlay blocks only depend on the visible day window and the plan data,
+  // not on the pixel scroll offset, so reuse the previous result while the
+  // window and inputs are unchanged instead of re-expanding every plan's
+  // occurrences on each scroll frame.
+  List<WeekCalendarWakePlanBlock>? _cachedOverlayBlocks;
+  CalendarDay? _cachedOverlayStart;
+  int? _cachedOverlayDays;
+  List<WakePlan>? _cachedOverlayPlans;
+  Set<CalendarDay>? _cachedOverlayHolidays;
+  Map<String, List<WakePlanOccurrenceException>>? _cachedOverlayExceptions;
+
+  List<WeekCalendarWakePlanBlock> _overlayBlocksFor(WeekRange window) {
+    final cached = _cachedOverlayBlocks;
+    if (cached != null &&
+        _cachedOverlayStart == window.start &&
+        _cachedOverlayDays == window.visibleDays &&
+        identical(_cachedOverlayPlans, widget.wakePlans) &&
+        identical(_cachedOverlayHolidays, widget.holidays) &&
+        identical(_cachedOverlayExceptions, widget.exceptionsByWakePlanId)) {
+      return cached;
+    }
+    final blocks = weekCalendarWakePlanOverlayBlocks(
+      anchorDay: window.start,
+      window: window,
+      wakePlans: widget.wakePlans,
+      holidays: widget.holidays,
+      exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
+    );
+    _cachedOverlayBlocks = blocks;
+    _cachedOverlayStart = window.start;
+    _cachedOverlayDays = window.visibleDays;
+    _cachedOverlayPlans = widget.wakePlans;
+    _cachedOverlayHolidays = widget.holidays;
+    _cachedOverlayExceptions = widget.exceptionsByWakePlanId;
+    return blocks;
   }
 
   Widget _buildDayItem(CalendarDay day) {
@@ -492,13 +529,7 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
                   visibleDays: windowDays,
                 );
 
-                final blocks = weekCalendarWakePlanOverlayBlocks(
-                  anchorDay: window.start,
-                  window: window,
-                  wakePlans: widget.wakePlans,
-                  holidays: widget.holidays,
-                  exceptionsByWakePlanId: widget.exceptionsByWakePlanId,
-                );
+                final blocks = _overlayBlocksFor(window);
                 final previewDuration = weekCalendarBoundedDraftDuration(
                   widget.draftDuration,
                 );
