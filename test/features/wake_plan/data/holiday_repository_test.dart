@@ -212,6 +212,69 @@ void main() {
       });
     });
 
+    test('concurrent refreshIfStale calls share one fetch', () async {
+      var fetchCount = 0;
+      final gate = Completer<String>();
+      final repository = HolidayRepository(
+        database: database,
+        fetchIcs: (uri) {
+          fetchCount += 1;
+          return gate.future;
+        },
+      );
+
+      final first = repository.refreshIfStale(HolidayRegion.japan);
+      final second = repository.refreshIfStale(HolidayRegion.japan);
+      gate.complete(_sampleIcs);
+      await Future.wait([first, second]);
+
+      expect(fetchCount, 1);
+      expect(await repository.holidaysFor(HolidayRegion.japan), isNotEmpty);
+    });
+
+    test('a completed shared refresh does not block later refreshes', () async {
+      var fetchCount = 0;
+      var now = DateTime(2026, 1, 10);
+      final repository = HolidayRepository(
+        database: database,
+        fetchIcs: (uri) async {
+          fetchCount += 1;
+          return _sampleIcs;
+        },
+        staleAfter: const Duration(days: 7),
+        now: () => now,
+      );
+
+      await repository.refreshIfStale(HolidayRegion.japan);
+      expect(fetchCount, 1);
+
+      now = now.add(const Duration(days: 8));
+      await repository.refreshIfStale(HolidayRegion.japan);
+      expect(fetchCount, 2);
+    });
+
+    test('refreshIfStale retries after a failed fetch', () async {
+      var fetchCount = 0;
+      final repository = HolidayRepository(
+        database: database,
+        fetchIcs: (uri) async {
+          fetchCount += 1;
+          if (fetchCount == 1) {
+            throw StateError('offline');
+          }
+          return _sampleIcs;
+        },
+      );
+
+      await repository.refreshIfStale(HolidayRegion.japan);
+      expect(fetchCount, 1);
+
+      await repository.refreshIfStale(HolidayRegion.japan);
+
+      expect(fetchCount, 2);
+      expect(await repository.holidaysFor(HolidayRegion.japan), isNotEmpty);
+    });
+
     test('refreshIfStale skips refresh when recently fetched', () async {
       var fetchCount = 0;
       final fixedNow = DateTime(2026, 1, 10);

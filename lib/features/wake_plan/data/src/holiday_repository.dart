@@ -71,7 +71,28 @@ class HolidayRepository {
     return rows.map((row) => epoch.addDays(row.dateDays)).toSet();
   }
 
-  Future<void> refreshIfStale(HolidayRegion region) async {
+  final Map<String, Future<void>> _inFlightStaleRefreshes = {};
+
+  /// Refreshes [region] when its cache is stale.
+  ///
+  /// Concurrent calls for the same region share one in-flight check: every
+  /// [holidaysFor], [watchHolidays] subscription and app resume calls this,
+  /// so without sharing they would each download and rewrite the same ICS.
+  Future<void> refreshIfStale(HolidayRegion region) {
+    final inFlight = _inFlightStaleRefreshes[region.code];
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final refresh = _refreshIfStale(region).whenComplete(() {
+      // A block body on purpose: returning `remove`'s result (this very
+      // future) from the callback would make it wait on itself forever.
+      _inFlightStaleRefreshes.remove(region.code);
+    });
+    _inFlightStaleRefreshes[region.code] = refresh;
+    return refresh;
+  }
+
+  Future<void> _refreshIfStale(HolidayRegion region) async {
     try {
       final metadata = await (_database.select(
         _database.holidayFetchMetadataRows,
