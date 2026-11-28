@@ -212,6 +212,26 @@ void main() {
       });
     });
 
+    test('concurrent refreshIfStale calls share one fetch', () async {
+      var fetchCount = 0;
+      final gate = Completer<String>();
+      final repository = HolidayRepository(
+        database: database,
+        fetchIcs: (uri) {
+          fetchCount += 1;
+          return gate.future;
+        },
+      );
+
+      final first = repository.refreshIfStale(HolidayRegion.japan);
+      final second = repository.refreshIfStale(HolidayRegion.japan);
+      gate.complete(_sampleIcs);
+      await Future.wait([first, second]);
+
+      expect(fetchCount, 1);
+      expect(await repository.holidaysFor(HolidayRegion.japan), isNotEmpty);
+    });
+
     test('refreshIfStale skips refresh when recently fetched', () async {
       var fetchCount = 0;
       final fixedNow = DateTime(2026, 1, 10);
