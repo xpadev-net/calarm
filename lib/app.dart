@@ -168,10 +168,7 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
 
     return MaterialApp(
       title: identity.displayName,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        useMaterial3: true,
-      ),
+      theme: _appTheme,
       home:
           health?.readinessStatus == AlarmReadinessStatus.ready &&
               !alarmHealth.hasError
@@ -185,6 +182,13 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
     );
   }
 }
+
+// Built once: ColorScheme.fromSeed computes a full tonal palette, which is
+// wasteful to redo on every rebuild of the app shell.
+final ThemeData _appTheme = ThemeData(
+  colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+  useMaterial3: true,
+);
 
 bool _setEquals(Set<CalendarDay>? a, Set<CalendarDay> b) {
   if (a == null) {
@@ -224,7 +228,7 @@ class _CalarmHomePageState extends State<CalarmHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final systemBottomInset = MediaQuery.of(context).padding.bottom;
+    final systemBottomInset = MediaQuery.paddingOf(context).bottom;
     return Scaffold(
       extendBody: true,
       appBar: AppBar(
