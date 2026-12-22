@@ -220,23 +220,27 @@ class WeekCalendarTimeAxis extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        for (var hour = 0; hour <= TimeOfDayMinutes.hoursPerDay; hour++)
-          Positioned(
-            top: hour * hourHeight,
-            right: 8,
-            child: Transform.translate(
-              offset: const Offset(0, -8),
-              child: Text(
-                hour == TimeOfDayMinutes.hoursPerDay
-                    ? '24:00'
-                    : '${hour.toString().padLeft(2, '0')}:00',
-                style: Theme.of(context).textTheme.labelSmall,
+    // Callers slide this whole axis on every scroll tick; its own layer lets
+    // that be a translation instead of repainting every hour label.
+    return RepaintBoundary(
+      child: Stack(
+        children: [
+          for (var hour = 0; hour <= TimeOfDayMinutes.hoursPerDay; hour++)
+            Positioned(
+              top: hour * hourHeight,
+              right: 8,
+              child: Transform.translate(
+                offset: const Offset(0, -8),
+                child: Text(
+                  hour == TimeOfDayMinutes.hoursPerDay
+                      ? '24:00'
+                      : '${hour.toString().padLeft(2, '0')}:00',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }

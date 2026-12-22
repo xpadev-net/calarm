@@ -420,82 +420,88 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
                             });
                             widget.onTargetTap?.call(target, widget.week);
                           },
-                          child: Stack(
-                            children: [
-                              WeekCalendarTimeGrid(
-                                week: widget.week,
-                                now: widget.now,
-                                hourHeight: _displayHourHeight,
-                                snapIntervalMinutes: snapIntervalMinutes,
-                              ),
-                              if (_tapPreviewTarget case final preview?)
-                                for (final segment
-                                    in weekCalendarTapPreviewSegments(
-                                      target: preview,
-                                      duration: previewDuration,
-                                      week: widget.week,
-                                    ))
-                                  WeekCalendarTapPreviewCell(
-                                    key: ValueKey(
-                                      segment.containsStart
-                                          ? 'week-calendar-tap-preview-cell'
-                                          : 'week-calendar-tap-preview-cell-'
-                                                'continuation-'
-                                                '${segment.dayIndex}',
-                                    ),
-                                    segment: segment,
-                                    pixelsPerMinute: _pixelsPerMinute,
-                                    dayWidth:
-                                        constraints.maxWidth /
-                                        widget.week.visibleDays,
-                                  ),
-                              for (final block in blocks)
-                                WeekCalendarWakePlanBlockView(
-                                  block: block,
-                                  pixelsPerMinute: _pixelsPerMinute,
-                                  dayWidth:
-                                      constraints.maxWidth /
-                                      widget.week.visibleDays,
-                                  onTap: widget.onWakePlanTap,
+                          // SingleChildScrollView adds no repaint boundary
+                          // of its own, so without this every scroll tick
+                          // repaints the grid and all blocks.
+                          child: RepaintBoundary(
+                            child: Stack(
+                              children: [
+                                WeekCalendarTimeGrid(
+                                  week: widget.week,
+                                  now: widget.now,
+                                  hourHeight: _displayHourHeight,
+                                  snapIntervalMinutes: snapIntervalMinutes,
                                 ),
-                              if (widget.draft case final draft?)
-                                for (final segment in weekCalendarDraftSegments(
-                                  draft,
-                                  widget.week,
-                                ))
-                                  WeekCalendarDraftBlock(
-                                    key: ValueKey(
-                                      'week-calendar-draft-block-'
-                                      '${draft.id}-'
-                                      '${weekCalendarDraftSegmentRole(segment)}',
+                                if (_tapPreviewTarget case final preview?)
+                                  for (final segment
+                                      in weekCalendarTapPreviewSegments(
+                                        target: preview,
+                                        duration: previewDuration,
+                                        week: widget.week,
+                                      ))
+                                    WeekCalendarTapPreviewCell(
+                                      key: ValueKey(
+                                        segment.containsStart
+                                            ? 'week-calendar-tap-preview-cell'
+                                            : 'week-calendar-tap-preview-cell-'
+                                                  'continuation-'
+                                                  '${segment.dayIndex}',
+                                      ),
+                                      segment: segment,
+                                      pixelsPerMinute: _pixelsPerMinute,
+                                      dayWidth:
+                                          constraints.maxWidth /
+                                          widget.week.visibleDays,
                                     ),
-                                    draft: draft,
-                                    segment: segment,
-                                    week: widget.week,
+                                for (final block in blocks)
+                                  WeekCalendarWakePlanBlockView(
+                                    block: block,
                                     pixelsPerMinute: _pixelsPerMinute,
                                     dayWidth:
                                         constraints.maxWidth /
                                         widget.week.visibleDays,
-                                    onChanged: widget.onDraftChanged,
-                                    onManipulationChanged:
-                                        _setManipulatingDraft,
-                                    interactionEnabled:
-                                        !_pinching &&
-                                        widget.draftInteractionEnabled,
-                                    hideForActiveMove:
-                                        _manipulatingDraftMode ==
-                                        WeekCalendarDraftDragMode.move,
-                                    bodyFocusNode: segment.containsStart
-                                        ? _draftBodyFocusNode
-                                        : null,
-                                    startFocusNode: segment.containsStart
-                                        ? _draftStartFocusNode
-                                        : null,
-                                    endFocusNode: segment.containsEnd
-                                        ? _draftEndFocusNode
-                                        : null,
+                                    onTap: widget.onWakePlanTap,
                                   ),
-                            ],
+                                if (widget.draft case final draft?)
+                                  for (final segment
+                                      in weekCalendarDraftSegments(
+                                        draft,
+                                        widget.week,
+                                      ))
+                                    WeekCalendarDraftBlock(
+                                      key: ValueKey(
+                                        'week-calendar-draft-block-'
+                                        '${draft.id}-'
+                                        '${weekCalendarDraftSegmentRole(segment)}',
+                                      ),
+                                      draft: draft,
+                                      segment: segment,
+                                      week: widget.week,
+                                      pixelsPerMinute: _pixelsPerMinute,
+                                      dayWidth:
+                                          constraints.maxWidth /
+                                          widget.week.visibleDays,
+                                      onChanged: widget.onDraftChanged,
+                                      onManipulationChanged:
+                                          _setManipulatingDraft,
+                                      interactionEnabled:
+                                          !_pinching &&
+                                          widget.draftInteractionEnabled,
+                                      hideForActiveMove:
+                                          _manipulatingDraftMode ==
+                                          WeekCalendarDraftDragMode.move,
+                                      bodyFocusNode: segment.containsStart
+                                          ? _draftBodyFocusNode
+                                          : null,
+                                      startFocusNode: segment.containsStart
+                                          ? _draftStartFocusNode
+                                          : null,
+                                      endFocusNode: segment.containsEnd
+                                          ? _draftEndFocusNode
+                                          : null,
+                                    ),
+                              ],
+                            ),
                           ),
                         );
                       },
