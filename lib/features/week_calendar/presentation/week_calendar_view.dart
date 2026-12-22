@@ -97,6 +97,7 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
   final Map<int, ScrollController> _pageScrollControllers = {};
   VoidCallback? _removeActiveScrollListener;
   bool _pinching = false;
+  bool _manipulatingDraft = false;
 
   @override
   void initState() {
@@ -303,7 +304,11 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
                   Expanded(
                     child: PageView.builder(
                       controller: _pageController,
-                      physics: _pinching || widget.draft != null
+                      // Checking the draft too keeps paging from staying
+                      // locked if the draft goes away mid-manipulation.
+                      physics:
+                          _pinching ||
+                              (_manipulatingDraft && widget.draft != null)
                           ? const NeverScrollableScrollPhysics()
                           : null,
                       itemBuilder: (context, index) {
@@ -323,6 +328,7 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
                           draftDuration: widget.draftDuration,
                           onHourHeightChanged: widget.onHourHeightChanged,
                           onPinchStateChanged: _setPinching,
+                          onDraftManipulationChanged: _setManipulatingDraft,
                           draft: widget.draft,
                           onDraftChanged: widget.onDraftChanged,
                           draftInteractionEnabled:
@@ -364,6 +370,15 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
     }
     setState(() {
       _pinching = pinching;
+    });
+  }
+
+  void _setManipulatingDraft(bool manipulating) {
+    if (_manipulatingDraft == manipulating) {
+      return;
+    }
+    setState(() {
+      _manipulatingDraft = manipulating;
     });
   }
 

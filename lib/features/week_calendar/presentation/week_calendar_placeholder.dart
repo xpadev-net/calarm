@@ -79,6 +79,11 @@ class _WeekCalendarPlaceholderState
   bool _sheetOpen = false;
   double _hourHeight = 52;
   WeekCalendarDraft? _draft;
+  // The duration the next tap gives the draft: the default until the user
+  // resizes it. Kept apart from `_draft.duration`, which a tap near the end
+  // of the visible range may have capped — re-tapping elsewhere must not
+  // inherit that cap.
+  Duration? _draftTapDuration;
   bool _savingDraft = false;
   bool _draftSubmissionAttempted = false;
   String? _draftError;
@@ -186,7 +191,8 @@ class _WeekCalendarPlaceholderState
               hourHeight: _hourHeight,
               visibleDays: widget.visibleDays,
               bottomPadding: widget.bottomPadding,
-              draftDuration: currentDefaults.defaultStartOffset,
+              draftDuration:
+                  _draftTapDuration ?? currentDefaults.defaultStartOffset,
               onHourHeightChanged: _setHourHeight,
               draft: _draft,
               onDraftChanged: (draft) {
@@ -194,6 +200,7 @@ class _WeekCalendarPlaceholderState
                   return;
                 }
                 setState(() {
+                  _rememberResizedDuration(draft);
                   _draft = draft;
                   _draftError = null;
                 });
@@ -202,7 +209,7 @@ class _WeekCalendarPlaceholderState
                   !_savingDraft && !_draftSubmissionAttempted,
               recenterRequest: _recenterRequest,
               onTargetTap: (target, week) {
-                _createDraft(
+                _placeDraft(
                   target: target,
                   week: week,
                   defaults: currentDefaults,
@@ -314,31 +321,38 @@ class _WeekCalendarPlaceholderState
     });
   }
 
-  void _createDraft({
+  void _rememberResizedDuration(WeekCalendarDraft next) {
+    if (next.duration != _draft?.duration) {
+      _draftTapDuration = next.duration;
+    }
+  }
+
+  /// Creates a draft at the tapped slot, or moves the current one there.
+  void _placeDraft({
     required WeekCalendarTapTarget target,
     required WeekRange week,
     required AppSettings defaults,
   }) {
-    if (_draft != null) {
+    if (_savingDraft || _draftSubmissionAttempted) {
       return;
     }
+    final current = _draft;
     final now = ref.read(weekCalendarClockProvider)();
     // Capped to the tapped page's visible range: a duration that crossed
     // into a day beyond it would have no adjacent page built to render its
     // continuation on, so it'd be an invisible, unverifiable commitment.
     final cappedDuration = weekCalendarClampDraftDurationToWeek(
       startAt: target.dateTime,
-      duration: defaults.defaultStartOffset,
+      duration: _draftTapDuration ?? defaults.defaultStartOffset,
       week: week,
     );
     setState(() {
       _draft = weekCalendarDraftFromTap(
-        id: _newDraftId(),
+        id: current?.id ?? _newDraftId(),
         target: target,
         defaultDuration: cappedDuration,
-        createdAt: now,
+        createdAt: current?.createdAt ?? now,
       );
-      _draftSubmissionAttempted = false;
       _draftError = null;
       _submittedDraftPlan = null;
     });
@@ -350,6 +364,7 @@ class _WeekCalendarPlaceholderState
     }
     setState(() {
       _draft = null;
+      _draftTapDuration = null;
       _draftError = null;
       _submittedDraftPlan = null;
     });
@@ -382,6 +397,7 @@ class _WeekCalendarPlaceholderState
 
     final nextDraft = edit.draft!;
     setState(() {
+      _rememberResizedDuration(nextDraft);
       _draft = nextDraft;
       _draftError = null;
     });
@@ -422,6 +438,7 @@ class _WeekCalendarPlaceholderState
       if (result.isSuccess) {
         setState(() {
           _draft = null;
+          _draftTapDuration = null;
           _savingDraft = false;
           _draftSubmissionAttempted = false;
           _submittedDraftPlan = null;
