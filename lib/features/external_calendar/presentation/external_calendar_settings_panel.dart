@@ -34,7 +34,7 @@ class ExternalCalendarSettingsPanel extends ConsumerWidget {
                 ? null
                 : (value) => _run(context, controller.setEnabled(value)),
           ),
-          if (calendar.hasError) ...[
+          if (calendar.hasError || (state?.loadFailed ?? false)) ...[
             Text(
               'Could not load calendars.',
               style: TextStyle(color: theme.colorScheme.error),

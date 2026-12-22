@@ -23,11 +23,15 @@ class ExternalCalendarState {
     required this.settings,
     this.permission = CalendarPermissionStatus.notDetermined,
     this.calendars = const [],
+    this.loadFailed = false,
   });
 
   final ExternalCalendarSettings settings;
   final CalendarPermissionStatus permission;
   final List<ExternalCalendar> calendars;
+
+  /// Whether the device's calendars could not be read.
+  final bool loadFailed;
 
   bool get isActive =>
       settings.isEnabled && permission == CalendarPermissionStatus.granted;
@@ -65,7 +69,7 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
       if (isEnabled &&
           await gateway.requestPermission() !=
               CalendarPermissionStatus.granted) {
-        final current = await _current();
+        final current = await future;
         state = AsyncData(
           ExternalCalendarState(
             settings: current.settings,
@@ -74,7 +78,7 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
         );
         return;
       }
-      final current = await _current();
+      final current = await future;
       await _save(
         ExternalCalendarSettings(
           isEnabled: isEnabled,
@@ -86,7 +90,7 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
 
   Future<void> setCalendarSelected(String calendarId, bool isSelected) {
     return _enqueue(() async {
-      final current = await _current();
+      final current = await future;
       final ids = {...current.selectedCalendarIds};
       if (isSelected) {
         ids.add(calendarId);
@@ -123,41 +127,48 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
         }
         return;
       }
+      final loaded = await _load(current.settings);
+      if (loaded.loadFailed && current.isActive && !current.loadFailed) {
+        // Keep showing what was loaded before.
+        return;
+      }
       // Always a new state object, so loaded events are fetched again too.
-      state = AsyncData(await _load(current.settings));
+      state = AsyncData(loaded);
     });
   }
-
-  /// Keeps working after a failed load, so that this can still be turned off.
-  Future<ExternalCalendarState> _current() async => state.value ?? await future;
 
   Future<void> _save(ExternalCalendarSettings settings) async {
     final repository = await ref.read(
       externalCalendarSettingsRepositoryProvider.future,
     );
     await repository.save(settings);
-    try {
-      state = AsyncData(await _load(settings));
-    } catch (error, stackTrace) {
-      // The settings are stored by now: show them along with the error.
-      state = AsyncData(ExternalCalendarState(settings: settings));
-      state = AsyncError(error, stackTrace);
-    }
+    state = AsyncData(await _load(settings));
   }
 
+  /// A failure is part of the state: the saved settings stay usable then.
   Future<ExternalCalendarState> _load(ExternalCalendarSettings settings) async {
     if (!settings.isEnabled) {
       return ExternalCalendarState(settings: settings);
     }
     final gateway = ref.read(deviceCalendarGatewayProvider);
-    final permission = await gateway.getPermissionStatus();
-    return ExternalCalendarState(
-      settings: settings,
-      permission: permission,
-      calendars: permission == CalendarPermissionStatus.granted
-          ? await gateway.listCalendars()
-          : const [],
-    );
+    var permission = CalendarPermissionStatus.notDetermined;
+    try {
+      permission = await gateway.getPermissionStatus();
+      return ExternalCalendarState(
+        settings: settings,
+        permission: permission,
+        calendars: permission == CalendarPermissionStatus.granted
+            ? await gateway.listCalendars()
+            : const [],
+      );
+    } catch (error) {
+      debugPrint('Could not load calendars: $error');
+      return ExternalCalendarState(
+        settings: settings,
+        permission: permission,
+        loadFailed: true,
+      );
+    }
   }
 
   // Serialized so that quick taps build on each other's result.
@@ -191,6 +202,17 @@ final externalCalendarMonthEventsProvider = FutureProvider.autoDispose
         rethrow;
       }
     }, retry: (_, _) => null);
+
+/// Whether [day] shows no events because reading them failed.
+bool watchExternalCalendarFailure(WidgetRef ref, CalendarDay day) {
+  if (ref.watch(externalCalendarProvider).value?.loadFailed ?? false) {
+    return true;
+  }
+  final events = ref.watch(
+    externalCalendarMonthEventsProvider((year: day.year, month: day.month)),
+  );
+  return events.hasError && !events.hasValue;
+}
 
 /// The loaded events of every month [range] touches. May include events
 /// outside of [range], and an event spanning two months only once.

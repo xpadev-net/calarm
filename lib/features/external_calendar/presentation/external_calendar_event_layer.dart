@@ -112,6 +112,9 @@ class ExternalCalendarAllDayCell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (watchExternalCalendarFailure(ref, day)) {
+      return const _LoadFailure();
+    }
     final events = [
       for (final event in watchExternalCalendarEvents(
         ref,
@@ -170,6 +173,38 @@ class ExternalCalendarAllDayCell extends ConsumerWidget {
                 ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Keeps a day whose events could not be read from looking free.
+class _LoadFailure extends ConsumerWidget {
+  const _LoadFailure();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Calendar events could not be loaded. Try again',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () async {
+          try {
+            await ref.read(externalCalendarProvider.notifier).refresh();
+          } catch (error) {
+            debugPrint('Could not refresh calendar events: $error');
+          }
+        },
+        child: SizedBox(
+          height: externalCalendarAllDayRowHeight(context),
+          child: Icon(
+            Icons.sync_problem,
+            size: 18,
+            color: Theme.of(context).colorScheme.error,
           ),
         ),
       ),

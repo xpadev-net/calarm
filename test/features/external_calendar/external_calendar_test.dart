@@ -21,6 +21,7 @@ class _FakeGateway implements DeviceCalendarGateway {
   final fetchedIds = <Set<String>>[];
   var events = <ExternalCalendarEvent>[];
   Object? listError;
+  Object? fetchError;
   var calendars = [
     _calendar('work', isGoogle: true),
     _calendar('hidden', isGoogle: true, isVisible: false),
@@ -54,6 +55,9 @@ class _FakeGateway implements DeviceCalendarGateway {
     required Set<String> calendarIds,
   }) async {
     fetchedIds.add(calendarIds);
+    if (fetchError case final error?) {
+      throw error;
+    }
     return events;
   }
 }
@@ -186,13 +190,16 @@ void main() {
     gateway
       ..status = CalendarPermissionStatus.granted
       ..listError = StateError('provider is down');
-    await expectLater(
-      container.read(externalCalendarProvider.future),
-      throwsStateError,
-    );
+    final failed = await container.read(externalCalendarProvider.future);
+    expect(failed.loadFailed, isTrue);
+    expect(failed.settings.isEnabled, isTrue);
 
     gateway.listError = null;
     await container.read(notifier).refresh();
+    expect(
+      container.read(externalCalendarProvider).requireValue.loadFailed,
+      isFalse,
+    );
     expect(
       container.read(externalCalendarProvider).requireValue.isActive,
       isTrue,
@@ -202,9 +209,9 @@ void main() {
   test('a failed load after turning on is shown, then recovers', () async {
     gateway.listError = StateError('provider is down');
     await container.read(notifier).setEnabled(true);
-    final failed = container.read(externalCalendarProvider);
-    expect(failed.hasError, isTrue);
-    expect(failed.value?.settings.isEnabled, isTrue);
+    final failed = container.read(externalCalendarProvider).requireValue;
+    expect(failed.loadFailed, isTrue);
+    expect(failed.settings.isEnabled, isTrue);
 
     gateway.listError = null;
     await container.read(notifier).refresh();
@@ -214,13 +221,65 @@ void main() {
     );
   });
 
-  test('can be turned off after a failed load', () async {
-    gateway.listError = StateError('provider is down');
+  test('a failed refresh keeps the loaded calendars', () async {
     await container.read(notifier).setEnabled(true);
-    await container.read(notifier).setEnabled(false);
+    gateway.listError = StateError('provider is down');
+    await container.read(notifier).refresh();
 
-    expect(container.read(externalCalendarProvider).hasError, isFalse);
+    final state = container.read(externalCalendarProvider).requireValue;
+    expect(state.loadFailed, isFalse);
+    expect(state.selectedCalendarIds, {'work'});
+  });
+
+  testWidgets('can be turned off after a failed start', (tester) async {
+    await repository.save(const ExternalCalendarSettings(isEnabled: true));
+    gateway
+      ..status = CalendarPermissionStatus.granted
+      ..listError = StateError('provider is down');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(body: ExternalCalendarSettingsPanel()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Could not load calendars.'), findsOneWidget);
+    final toggle = find.byKey(const ValueKey('external-calendar-switch'));
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not load calendars.'), findsNothing);
     expect((await repository.fetch()).isEnabled, isFalse);
+  });
+
+  testWidgets('a day whose events failed to load offers a retry', (
+    tester,
+  ) async {
+    await container.read(notifier).setEnabled(true);
+    gateway.fetchError = StateError('provider is down');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Material(
+            child: ExternalCalendarAllDayCell(
+              day: CalendarDay(year: 2026, month: 7, day: 8),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final retry = find.byIcon(Icons.sync_problem);
+    expect(retry, findsOneWidget);
+
+    gateway.fetchError = null;
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
   });
 
   testWidgets('settings explain a denied permission', (tester) async {
