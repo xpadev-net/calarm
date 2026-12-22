@@ -21,23 +21,23 @@ class ExternalCalendarEventLayer extends ConsumerWidget {
     required this.range,
     required this.pixelsPerMinute,
     required this.dayWidth,
-    this.continuous = false,
+    this.stacked = false,
   });
 
   final WeekRange range;
   final double pixelsPerMinute;
   final double dayWidth;
 
-  /// See [externalCalendarEventBlocks].
-  final bool continuous;
+  /// Whether the days run on below each other instead of side by side.
+  final bool stacked;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final blocks = externalCalendarEventBlocks(
       range: range,
       events: watchExternalCalendarEvents(ref, range),
-      continuous: continuous,
     );
+    final dayHeight = TimeOfDayMinutes.minutesPerDay * pixelsPerMinute;
     return Positioned.fill(
       child: IgnorePointer(
         child: Stack(
@@ -45,9 +45,11 @@ class ExternalCalendarEventLayer extends ConsumerWidget {
             for (final block in blocks)
               Positioned(
                 left:
-                    block.dayIndex * dayWidth +
+                    (stacked ? 0 : block.dayIndex * dayWidth) +
                     block.laneIndex * dayWidth / block.laneCount,
-                top: block.topMinute * pixelsPerMinute,
+                top:
+                    (stacked ? block.dayIndex * dayHeight : 0) +
+                    block.topMinute * pixelsPerMinute,
                 width: dayWidth / block.laneCount,
                 height: block.durationMinutes * pixelsPerMinute,
                 child: _EventBlock(event: block.event),
@@ -73,8 +75,12 @@ class _EventBlock extends StatelessWidget {
     );
 
     return Semantics(
+      // Otherwise every event merges into the grid's own tap node.
+      container: true,
       label:
-          '${event.displayTitle}, ${time(event.startAt)} to '
+          '${event.displayTitle}, '
+          '${localizations.formatMediumDate(event.startAt)}, '
+          '${time(event.startAt)} to '
           '${time(event.endAt)}',
       excludeSemantics: true,
       child: Padding(
@@ -115,41 +121,49 @@ class ExternalCalendarAllDayCell extends ConsumerWidget {
     }
 
     final style = Theme.of(context).textTheme.labelSmall;
+    final titles = events.map((event) => event.displayTitle);
+    final date = MaterialLocalizations.of(
+      context,
+    ).formatMediumDate(DateTime(day.year, day.month, day.day));
     return SizedBox(
       height: externalCalendarAllDayRowHeight(context),
-      child: Tooltip(
-        message: events.map((event) => event.displayTitle).join('\n'),
-        triggerMode: TooltipTriggerMode.tap,
-        // The tooltip already reads out every title.
-        child: ExcludeSemantics(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(1, 0, 1, 4),
-            child: _EventSurface(
-              color: Color(events.first.color),
-              child: LayoutBuilder(
-                builder: (context, constraints) => Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        events.first.displayTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: style,
-                      ),
-                    ),
-                    if (events.length > 1)
-                      // Large text can make even this wider than a day.
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: constraints.maxWidth,
-                        ),
+      child: Semantics(
+        container: true,
+        label: 'All day, $date: ${titles.join(', ')}',
+        child: Tooltip(
+          message: titles.join('\n'),
+          excludeFromSemantics: true,
+          triggerMode: TooltipTriggerMode.tap,
+          child: ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(1, 0, 1, 4),
+              child: _EventSurface(
+                color: Color(events.first.color),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Row(
+                    children: [
+                      Expanded(
                         child: Text(
-                          '+${events.length - 1}',
+                          events.first.displayTitle,
                           maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: style,
                         ),
                       ),
-                  ],
+                      if (events.length > 1)
+                        // Large text can make even this wider than a day.
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: constraints.maxWidth,
+                          ),
+                          child: Text(
+                            '+${events.length - 1}',
+                            maxLines: 1,
+                            style: style,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

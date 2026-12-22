@@ -20,15 +20,11 @@ void main() {
     visibleDays: 3,
   );
 
-  List<Object> shape(
-    List<TimedCalendarEvent> events, {
-    bool continuous = false,
-  }) {
+  List<Object> shape(List<TimedCalendarEvent> events) {
     return [
       for (final block in externalCalendarEventBlocks(
         range: range,
         events: events,
-        continuous: continuous,
       ))
         (block.dayIndex, block.topMinute, block.durationMinutes),
     ];
@@ -41,7 +37,6 @@ void main() {
       DateTime(2026, 7, 9, 1),
     );
     expect(shape([event]), [(0, 1380, 60), (1, 0, 60)]);
-    expect(shape([event], continuous: true), [(0, 1380, 120)]);
   });
 
   test('an event ending at midnight does not touch the next day', () {
@@ -58,7 +53,6 @@ void main() {
       _event('after', DateTime(2026, 7, 11), DateTime(2026, 7, 11, 1)),
     ];
     expect(shape(events), [(0, 0, 1440), (1, 0, 1440), (2, 0, 1440)]);
-    expect(shape(events, continuous: true), [(0, 0, 4320)]);
   });
 
   test('zero-length events stay visible, also right before midnight', () {

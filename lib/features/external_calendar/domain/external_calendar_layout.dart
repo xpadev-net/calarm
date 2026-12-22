@@ -27,17 +27,13 @@ class ExternalCalendarEventBlock {
 
 /// Lays out timed events over [range], side by side where they overlap.
 ///
-/// By default every day is its own column and events are split at midnight.
-/// With [continuous], the days are stacked in a single column and
-/// `topMinute` counts on from the start of [range].
+/// Every day is laid out by itself, with events split at midnight.
 List<ExternalCalendarEventBlock> externalCalendarEventBlocks({
   required WeekRange range,
   required Iterable<ExternalCalendarEvent> events,
-  bool continuous = false,
 }) {
-  final columnCount = continuous ? 1 : range.visibleDays;
-  final columnMinutes =
-      TimeOfDayMinutes.minutesPerDay * (continuous ? range.visibleDays : 1);
+  final columnCount = range.visibleDays;
+  const columnMinutes = TimeOfDayMinutes.minutesPerDay;
   final columns = List.generate(columnCount, (_) => <_Slot>[]);
 
   for (final event in events.whereType<TimedCalendarEvent>()) {

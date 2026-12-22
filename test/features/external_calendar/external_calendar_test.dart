@@ -6,6 +6,7 @@ import 'package:calarm/features/external_calendar/domain/external_calendar.dart'
 import 'package:calarm/features/external_calendar/presentation/external_calendar_event_layer.dart';
 import 'package:calarm/features/external_calendar/presentation/external_calendar_settings_panel.dart';
 import 'package:calarm/features/wake_plan/data/wake_plan_data.dart';
+import 'package:calarm/features/week_calendar/presentation/week_calendar_grid_widgets.dart';
 import 'package:calarm/features/week_calendar/week_calendar.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -242,6 +243,27 @@ void main() {
     expect(gateway.openSettingsCount, 1);
   });
 
+  testWidgets('settings offer access again after an OS privacy reset', (
+    tester,
+  ) async {
+    await repository.save(const ExternalCalendarSettings(isEnabled: true));
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(body: ExternalCalendarSettingsPanel()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.requestCount, 0);
+    await tester.tap(find.text('Allow access'));
+    await tester.pumpAndSettle();
+
+    expect(gateway.requestCount, 1);
+    expect(find.text('Calendar work'), findsOneWidget);
+  });
+
   testWidgets('settings list calendars once turned on', (tester) async {
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -300,6 +322,48 @@ void main() {
     expect(tester.getRect(find.text('+11')).bottom, lessThan(cell.bottom));
   });
 
+  testWidgets('1-day view repeats the title on every day of an event', (
+    tester,
+  ) async {
+    gateway.events = [
+      TimedCalendarEvent(
+        id: '1',
+        calendarId: 'work',
+        title: 'Conference',
+        color: 0xFF336699,
+        startAt: DateTime(2026, 7, 7, 9),
+        endAt: DateTime(2026, 7, 9, 17),
+      ),
+    ];
+    await container.read(notifier).setEnabled(true);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(
+            body: WeekCalendarView(
+              now: DateTime(2026, 7, 8, 9),
+              visibleDays: 1,
+              height: 560,
+              showExternalEvents: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tops = [
+      for (final element in find.text('Conference').evaluate())
+        tester.getTopLeft(find.byWidget(element.widget)).dy,
+    ]..sort();
+    expect(tops.length, greaterThanOrEqualTo(2));
+    // The second day starts at midnight, 15 hours below 9:00.
+    final hour =
+        tester.getSize(find.byType(WeekCalendarTimeGrid).first).height / 24;
+    expect(tops[1] - tops[0], moreOrLessEquals(15 * hour, epsilon: 0.5));
+  });
+
   for (final visibleDays in [1, 3, 7]) {
     testWidgets('$visibleDays-day view shows events and stays tappable', (
       tester,
@@ -348,6 +412,15 @@ void main() {
       expect(find.text('Standup'), findsOneWidget);
       expect(find.text('Trip'), findsOneWidget);
       expect(find.text('+1'), findsOneWidget);
+      // Exact labels: each one is a node of its own.
+      expect(
+        find.bySemanticsLabel('Standup, Wed, Jul 8, 09:00 to 11:00'),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel('All day, Wed, Jul 8: Trip, Birthday'),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
 
       // Near the top: the block's center is exactly on the 10:00 line.

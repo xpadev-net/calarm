@@ -608,7 +608,7 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
               range: window,
               pixelsPerMinute: _pixelsPerMinute,
               dayWidth: constraints.maxWidth,
-              continuous: true,
+              stacked: true,
             ),
           for (final block in blocks)
             WeekCalendarWakePlanBlockView(

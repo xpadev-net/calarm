@@ -80,7 +80,20 @@ class ExternalCalendarSettingsPanel extends ConsumerWidget {
           ),
         ];
       case CalendarPermissionStatus.notDetermined:
-        return const [];
+        // On while undecided: the OS privacy settings were reset.
+        if (!state.settings.isEnabled) {
+          return const [];
+        }
+        return [
+          Text('Calendar access is needed to show events.', style: errorStyle),
+          TextButton(
+            onPressed: () => _run(
+              context,
+              ref.read(externalCalendarProvider.notifier).setEnabled(true),
+            ),
+            child: const Text('Allow access'),
+          ),
+        ];
       case CalendarPermissionStatus.granted:
         break;
     }
