@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/time/time.dart';
+import '../../external_calendar/presentation/external_calendar_event_layer.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../model/week_calendar_interaction.dart';
 import 'week_calendar_continuous_day_pager.dart';
@@ -35,6 +36,7 @@ class WeekCalendarView extends StatefulWidget {
     this.recenterRequest = 0,
     this.draftDuration = defaultWakePlanStartOffset,
     this.bottomPadding = 0,
+    this.showExternalEvents = false,
   });
 
   final DateTime now;
@@ -61,6 +63,9 @@ class WeekCalendarView extends StatefulWidget {
   /// last hour row can still be scrolled clear of a system bar the calendar
   /// is otherwise drawn behind.
   final double bottomPadding;
+
+  /// Whether to draw device calendar events (needs a `ProviderScope`).
+  final bool showExternalEvents;
   final WeekCalendarHourHeightChanged? onHourHeightChanged;
   final WeekCalendarDraft? draft;
   final WeekCalendarDraftChanged? onDraftChanged;
@@ -229,6 +234,7 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
                 onDraftChanged: widget.onDraftChanged,
                 draftInteractionEnabled: widget.draftInteractionEnabled,
                 recenterRequest: widget.recenterRequest,
+                showExternalEvents: widget.showExternalEvents,
               )
             : widget.visibleDays != DateTime.daysPerWeek
             ? WeekCalendarContinuousDayPager(
@@ -248,6 +254,7 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
                 draftInteractionEnabled: widget.draftInteractionEnabled,
                 recenterRequest: widget.recenterRequest,
                 bottomPadding: widget.bottomPadding,
+                showExternalEvents: widget.showExternalEvents,
               )
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -271,6 +278,10 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
                             child: WeekCalendarDateHeaderSizingProbe(),
                           ),
                         ),
+                        if (widget.showExternalEvents)
+                          SizedBox(
+                            height: externalCalendarAllDayRowHeight(context),
+                          ),
                         Expanded(
                           child: ClipRect(
                             child: ValueListenableBuilder<double>(
@@ -343,6 +354,7 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
                           onScrollControllerReady:
                               _registerPageScrollController,
                           bottomPadding: widget.bottomPadding,
+                          showExternalEvents: widget.showExternalEvents,
                           // A page being (re)built to satisfy a recenter
                           // request must compute its own "now"-accurate
                           // target; every other newly built page just

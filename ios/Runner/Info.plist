@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>Calarm uses AlarmKit to wake you for your scheduled alarms.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Calarm shows your calendar events next to your wake plans. Events stay on this device.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Calarm shows your calendar events next to your wake plans. Events stay on this device.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

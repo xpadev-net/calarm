@@ -8,6 +8,7 @@ import 'core/identity/app_identity.dart';
 import 'core/theme/calarm_theme.dart';
 import 'core/time/time.dart';
 import 'features/alarm_ringing/presentation/alarm_ringing_placeholder.dart';
+import 'features/external_calendar/application/external_calendar_providers.dart';
 import 'features/settings/presentation/settings_placeholder.dart';
 import 'features/settings/application/alarm_health_controller.dart';
 import 'features/settings/presentation/alarm_permission_gate.dart';
@@ -73,6 +74,7 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
     if (state == AppLifecycleState.resumed) {
       unawaited(ref.read(alarmHealthProvider.notifier).refresh());
       unawaited(_refreshHolidaysIfStale());
+      unawaited(_refreshExternalCalendar());
     }
   }
 
@@ -91,6 +93,14 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
       await Future.wait(regions.map(repository.refreshIfStale));
     } catch (_) {
       // Fail open: a holiday refresh failure must never disrupt resume.
+    }
+  }
+
+  Future<void> _refreshExternalCalendar() async {
+    try {
+      await ref.read(externalCalendarProvider.notifier).refresh();
+    } catch (error) {
+      debugPrint('Could not refresh calendar events: $error');
     }
   }
 

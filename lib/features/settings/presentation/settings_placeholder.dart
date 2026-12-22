@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/calarm_panel.dart';
+import '../../external_calendar/presentation/external_calendar_settings_panel.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../application/alarm_health_controller.dart';
 import '../application/wake_plan_defaults_controller.dart';
@@ -49,6 +50,8 @@ class _SettingsPanel extends StatelessWidget {
             _AlarmHealthPanel(settings: settings, health: health),
             const SizedBox(height: 12),
             _SettingsDefaultsPanel(settings: settings),
+            const SizedBox(height: 12),
+            const ExternalCalendarSettingsPanel(),
           ],
         );
 

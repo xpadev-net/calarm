@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/time/time.dart';
+import '../../external_calendar/presentation/external_calendar_event_layer.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../model/week_calendar_interaction.dart';
 import 'week_calendar_block_inputs.dart';
@@ -31,6 +32,7 @@ class WeekCalendarWeekPage extends StatefulWidget {
     required this.pageIndex,
     required this.onScrollControllerReady,
     this.bottomPadding = 0,
+    this.showExternalEvents = false,
     this.initialScrollOffset,
     this.recenterTargetOffset,
   });
@@ -55,6 +57,7 @@ class WeekCalendarWeekPage extends StatefulWidget {
   final void Function(int pageIndex, ScrollController? controller)
   onScrollControllerReady;
   final double bottomPadding;
+  final bool showExternalEvents;
 
   /// The vertical scroll offset every other page is currently sitting at.
   /// Newly built pages start here instead of each computing its own
@@ -345,6 +348,13 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
           now: widget.now,
           holidays: widget.holidays,
         ),
+        if (widget.showExternalEvents)
+          Row(
+            children: [
+              for (final day in widget.week.days)
+                Expanded(child: ExternalCalendarAllDayCell(day: day)),
+            ],
+          ),
         Expanded(
           child: RawGestureDetector(
             key: const ValueKey('week-calendar-pinch-surface'),
@@ -439,6 +449,14 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
                                   hourHeight: _displayHourHeight,
                                   snapIntervalMinutes: snapIntervalMinutes,
                                 ),
+                                if (widget.showExternalEvents)
+                                  ExternalCalendarEventLayer(
+                                    range: widget.week,
+                                    pixelsPerMinute: _pixelsPerMinute,
+                                    dayWidth:
+                                        constraints.maxWidth /
+                                        widget.week.visibleDays,
+                                  ),
                                 if (_tapPreviewTarget case final preview?)
                                   for (final segment
                                       in weekCalendarTapPreviewSegments(

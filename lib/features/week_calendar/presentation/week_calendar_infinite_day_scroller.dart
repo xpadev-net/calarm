@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/time/time.dart';
+import '../../external_calendar/presentation/external_calendar_event_layer.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../model/week_calendar_interaction.dart';
 import 'week_calendar_block_inputs.dart';
@@ -32,6 +33,7 @@ class WeekCalendarInfiniteDayScroller extends StatefulWidget {
     required this.onDraftChanged,
     required this.draftInteractionEnabled,
     required this.recenterRequest,
+    this.showExternalEvents = false,
   });
 
   final CalendarDay anchorDay;
@@ -48,6 +50,7 @@ class WeekCalendarInfiniteDayScroller extends StatefulWidget {
   final WeekCalendarDraftChanged? onDraftChanged;
   final bool draftInteractionEnabled;
   final int recenterRequest;
+  final bool showExternalEvents;
 
   @override
   State<WeekCalendarInfiniteDayScroller> createState() =>
@@ -285,6 +288,15 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
             },
           ),
         ),
+        if (widget.showExternalEvents)
+          Padding(
+            padding: const EdgeInsets.only(left: _timeAxisWidth),
+            child: ValueListenableBuilder<CalendarDay>(
+              valueListenable: _visibleDay,
+              builder: (context, day, _) =>
+                  ExternalCalendarAllDayCell(day: day),
+            ),
+          ),
         Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -591,6 +603,13 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
+          if (widget.showExternalEvents)
+            ExternalCalendarEventLayer(
+              range: window,
+              pixelsPerMinute: _pixelsPerMinute,
+              dayWidth: constraints.maxWidth,
+              stacked: true,
+            ),
           for (final block in blocks)
             WeekCalendarWakePlanBlockView(
               block: block,
