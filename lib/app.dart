@@ -39,6 +39,9 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
   var _disposed = false;
   var _lastQueuedCapabilityRevision = 0;
   Set<CalendarDay>? _lastReconciledHolidays;
+  // The most recently queued holiday set whose reconciliation has not
+  // started yet; keeps rebuilds from piling up identical waiting passes.
+  Set<CalendarDay>? _pendingReconciliationHolidays;
   Future<void> _reconciliationTail = Future<void>.value();
   Timer? _holidayReconciliationRetryTimer;
 
@@ -114,15 +117,26 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
   ) {
     if (_disposed ||
         health.readinessStatus != AlarmReadinessStatus.ready ||
-        _setEquals(_lastReconciledHolidays, holidays)) {
+        _setEquals(
+          _pendingReconciliationHolidays ?? _lastReconciledHolidays,
+          holidays,
+        )) {
       return;
     }
+    _pendingReconciliationHolidays = holidays;
     _holidayReconciliationRetryTimer?.cancel();
-    // Only commit the marker once reconciliation actually succeeds — if it
-    // fails, `_lastReconciledHolidays` stays at its previous value, so an
+    // Only commit the marker once reconciliation actually succeeds — it is
+    // cleared while a pass runs and stays cleared if that pass fails, so an
     // unchanged (but still-not-reconciled) `holidays` set is retried on the
     // next build instead of being silently treated as already handled.
+    // Both markers are cleared at the start of the pass, not the end: a pass
+    // may already have read an older holiday snapshot, so a notification
+    // arriving while it runs must still get one follow-up pass.
     _reconciliationTail = _reconciliationTail.then((_) async {
+      if (identical(_pendingReconciliationHolidays, holidays)) {
+        _pendingReconciliationHolidays = null;
+      }
+      _lastReconciledHolidays = null;
       final succeeded = await _runReconciliation();
       if (_disposed) {
         return;
@@ -176,13 +190,30 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
       }
     }
 
+    // Every resume re-checks the capability. Keep an already-admitted home
+    // mounted during that check instead of tearing the calendar down and
+    // rebuilding it (losing its view mode, scroll position, and draft) each
+    // time; a revoked or failed check still returns to the gate, and
+    // reconciliation above still waits for the fresh result.
+    final showHome =
+        health != null &&
+        !alarmHealth.hasError &&
+        (health.readinessStatus == AlarmReadinessStatus.ready ||
+            (health.isRefreshing &&
+                !health.capabilityCheckFailed &&
+                health.capability.isReady));
+
     return MaterialApp(
       title: identity.displayName,
       theme: calarmLightTheme,
       darkTheme: calarmDarkTheme,
-      home:
-          health?.readinessStatus == AlarmReadinessStatus.ready &&
-              !alarmHealth.hasError
+      // Wraps the Navigator so open sheets are covered too: nothing may be
+      // saved until the re-check confirms alarms can still be scheduled.
+      builder: (context, child) => AbsorbPointer(
+        absorbing: showHome && health.isRefreshing,
+        child: child,
+      ),
+      home: showHome
           ? const CalarmHomePage()
           : AlarmPermissionGate(
               state: alarmHealth.hasError ? null : health,

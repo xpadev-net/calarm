@@ -508,6 +508,13 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
   // like it does in the 3/7-day views, where multiple days already share one
   // canvas.
   Widget _buildScrollSyncedOverlay(BoxConstraints constraints) {
+    // Reused across scroll ticks while the day window is unchanged, so a
+    // tick only moves the Positioned below. Deliberately local rather than
+    // fields: every build() starts from an empty cache, so plan, draft,
+    // preview, and zoom changes can never be served stale content.
+    Widget? content;
+    int? contentFirstDayIndex;
+    int? contentWindowDays;
     return Positioned.fill(
       child: ClipRect(
         child: Stack(
@@ -530,77 +537,95 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
                   1,
                   1 << 20,
                 );
-                final window = WeekRange(
-                  start: widget.anchorDay.addDays(firstDayIndex),
-                  visibleDays: windowDays,
-                );
-
-                final blocks = _overlayBlocksFor(window);
-                final previewDuration = weekCalendarBoundedDraftDuration(
-                  widget.draftDuration,
-                );
-                final previewSegment = _overlaySegmentForTapPreview(
-                  window,
-                  previewDuration,
-                );
-                final draft = widget.draft;
-                final draftSegment = draft == null
-                    ? null
-                    : _overlaySegmentForDraft(draft, window);
+                if (content == null ||
+                    contentFirstDayIndex != firstDayIndex ||
+                    contentWindowDays != windowDays) {
+                  content = _buildOverlayContent(
+                    constraints: constraints,
+                    firstDayIndex: firstDayIndex,
+                    windowDays: windowDays,
+                  );
+                  contentFirstDayIndex = firstDayIndex;
+                  contentWindowDays = windowDays;
+                }
 
                 return Positioned(
                   left: 0,
                   right: 0,
                   top: (firstDayIndex * _dayHeight) - offset,
                   height: windowDays * _dayHeight,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      for (final block in blocks)
-                        WeekCalendarWakePlanBlockView(
-                          block: block,
-                          pixelsPerMinute: _pixelsPerMinute,
-                          dayWidth: constraints.maxWidth,
-                          onTap: widget.onWakePlanTap,
-                        ),
-                      if (previewSegment != null)
-                        WeekCalendarTapPreviewCell(
-                          key: const ValueKey('week-calendar-tap-preview-cell'),
-                          segment: previewSegment,
-                          pixelsPerMinute: _pixelsPerMinute,
-                          dayWidth: constraints.maxWidth,
-                        ),
-                      if (draft != null && draftSegment != null)
-                        WeekCalendarDraftBlock(
-                          key: ValueKey(
-                            'week-calendar-draft-block-${draft.id}-single',
-                          ),
-                          draft: draft,
-                          segment: draftSegment,
-                          week: WeekRange(start: window.start, visibleDays: 1),
-                          pixelsPerMinute: _pixelsPerMinute,
-                          dayWidth: constraints.maxWidth,
-                          onChanged: widget.onDraftChanged,
-                          onManipulationChanged: _setManipulatingDraft,
-                          interactionEnabled:
-                              !_pinching && widget.draftInteractionEnabled,
-                          hideForActiveMove:
-                              _manipulatingDraftMode ==
-                              WeekCalendarDraftDragMode.move,
-                          gridHeightOverrideMinutes:
-                              windowDays * TimeOfDayMinutes.minutesPerDay,
-                          disableHorizontalDayChange: true,
-                          bodyFocusNode: _draftBodyFocusNode,
-                          startFocusNode: _draftStartFocusNode,
-                          endFocusNode: _draftEndFocusNode,
-                        ),
-                    ],
-                  ),
+                  child: content!,
                 );
               },
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildOverlayContent({
+    required BoxConstraints constraints,
+    required int firstDayIndex,
+    required int windowDays,
+  }) {
+    final window = WeekRange(
+      start: widget.anchorDay.addDays(firstDayIndex),
+      visibleDays: windowDays,
+    );
+
+    final blocks = _overlayBlocksFor(window);
+    final previewDuration = weekCalendarBoundedDraftDuration(
+      widget.draftDuration,
+    );
+    final previewSegment = _overlaySegmentForTapPreview(
+      window,
+      previewDuration,
+    );
+    final draft = widget.draft;
+    final draftSegment = draft == null
+        ? null
+        : _overlaySegmentForDraft(draft, window);
+
+    return RepaintBoundary(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          for (final block in blocks)
+            WeekCalendarWakePlanBlockView(
+              block: block,
+              pixelsPerMinute: _pixelsPerMinute,
+              dayWidth: constraints.maxWidth,
+              onTap: widget.onWakePlanTap,
+            ),
+          if (previewSegment != null)
+            WeekCalendarTapPreviewCell(
+              key: const ValueKey('week-calendar-tap-preview-cell'),
+              segment: previewSegment,
+              pixelsPerMinute: _pixelsPerMinute,
+              dayWidth: constraints.maxWidth,
+            ),
+          if (draft != null && draftSegment != null)
+            WeekCalendarDraftBlock(
+              key: ValueKey('week-calendar-draft-block-${draft.id}-single'),
+              draft: draft,
+              segment: draftSegment,
+              week: WeekRange(start: window.start, visibleDays: 1),
+              pixelsPerMinute: _pixelsPerMinute,
+              dayWidth: constraints.maxWidth,
+              onChanged: widget.onDraftChanged,
+              onManipulationChanged: _setManipulatingDraft,
+              interactionEnabled: !_pinching && widget.draftInteractionEnabled,
+              hideForActiveMove:
+                  _manipulatingDraftMode == WeekCalendarDraftDragMode.move,
+              gridHeightOverrideMinutes:
+                  windowDays * TimeOfDayMinutes.minutesPerDay,
+              disableHorizontalDayChange: true,
+              bodyFocusNode: _draftBodyFocusNode,
+              startFocusNode: _draftStartFocusNode,
+              endFocusNode: _draftEndFocusNode,
+            ),
+        ],
       ),
     );
   }

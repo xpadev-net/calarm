@@ -623,12 +623,23 @@ class _ScrollSyncedDateHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final dayWidth = constraints.maxWidth / visibleDays;
+        // Reused until the leftmost day changes, so a swipe tick only moves
+        // the Positioned wrappers. Local, so any rebuild starts fresh.
+        var cells = const <Widget>[];
+        int? cellsBaseIndex;
         return ClipRect(
           child: ValueListenableBuilder<double>(
             valueListenable: pageListenable,
             builder: (context, page, _) {
               final baseIndex = page.floor();
               final fraction = page - baseIndex;
+              if (cellsBaseIndex != baseIndex) {
+                cells = [
+                  for (var i = -1; i <= visibleDays; i++)
+                    _buildCell(anchorDay.addDays(baseIndex + i), today),
+                ];
+                cellsBaseIndex = baseIndex;
+              }
               return Stack(
                 children: [
                   for (var i = -1; i <= visibleDays; i++)
@@ -637,20 +648,7 @@ class _ScrollSyncedDateHeader extends StatelessWidget {
                       width: dayWidth,
                       top: 0,
                       bottom: 0,
-                      child: Builder(
-                        builder: (context) {
-                          final day = anchorDay.addDays(baseIndex + i);
-                          return WeekCalendarDateHeaderCell(
-                            weekdayLabel: weekCalendarWeekdayLabel(day.weekday),
-                            dayLabel: '${day.day}',
-                            highlighted: day == today,
-                            dayKind: weekCalendarDateHeaderDayKind(
-                              day,
-                              holidays,
-                            ),
-                          );
-                        },
-                      ),
+                      child: cells[i + 1],
                     ),
                 ],
               );
@@ -658,6 +656,17 @@ class _ScrollSyncedDateHeader extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildCell(CalendarDay day, CalendarDay today) {
+    return RepaintBoundary(
+      child: WeekCalendarDateHeaderCell(
+        weekdayLabel: weekCalendarWeekdayLabel(day.weekday),
+        dayLabel: '${day.day}',
+        highlighted: day == today,
+        dayKind: weekCalendarDateHeaderDayKind(day, holidays),
+      ),
     );
   }
 }
