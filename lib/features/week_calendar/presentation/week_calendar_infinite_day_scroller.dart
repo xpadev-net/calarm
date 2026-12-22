@@ -277,6 +277,7 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     color: weekCalendarDateHeaderDayKindColor(
                       weekCalendarDateHeaderDayKind(day, widget.holidays),
+                      Theme.of(context).brightness,
                     ),
                   ),
                 ),

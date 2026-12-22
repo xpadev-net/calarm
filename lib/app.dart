@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/bootstrap/app_bootstrap.dart';
 import 'core/identity/app_identity.dart';
+import 'core/theme/calarm_theme.dart';
 import 'core/time/time.dart';
 import 'features/alarm_ringing/presentation/alarm_ringing_placeholder.dart';
 import 'features/settings/presentation/settings_placeholder.dart';
@@ -177,7 +178,8 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
 
     return MaterialApp(
       title: identity.displayName,
-      theme: _appTheme,
+      theme: calarmLightTheme,
+      darkTheme: calarmDarkTheme,
       home:
           health?.readinessStatus == AlarmReadinessStatus.ready &&
               !alarmHealth.hasError
@@ -191,13 +193,6 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
     );
   }
 }
-
-// Built once: ColorScheme.fromSeed computes a full tonal palette, which is
-// wasteful to redo on every rebuild of the app shell.
-final ThemeData _appTheme = ThemeData(
-  colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-  useMaterial3: true,
-);
 
 bool _setEquals(Set<CalendarDay>? a, Set<CalendarDay> b) {
   if (a == null) {
@@ -441,9 +436,9 @@ class _CalendarViewOptionTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: Material(
         color: selected ? colorScheme.secondaryContainer : Colors.transparent,
-        borderRadius: const BorderRadius.all(Radius.circular(20)),
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
         child: InkWell(
-          borderRadius: const BorderRadius.all(Radius.circular(20)),
+          borderRadius: const BorderRadius.all(Radius.circular(12)),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

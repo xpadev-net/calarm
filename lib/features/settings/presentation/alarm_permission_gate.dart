@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/platform/native_alarm_gateway.dart';
+import '../../../core/theme/calarm_brand_art.dart';
 import '../application/alarm_health_controller.dart';
 
 const alarmPermissionGateKey = ValueKey<String>('alarm-permission-gate');
@@ -52,29 +54,44 @@ class AlarmPermissionGate extends StatelessWidget {
       ),
     };
 
+    final brightness = Theme.of(context).brightness;
     return Scaffold(
       key: alarmPermissionGateKey,
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: (constraints.maxHeight - 48).clamp(
-                    0,
-                    double.infinity,
-                  ),
-                ),
-                child: Center(
+      // No AppBar here to pick status bar icon colors for the theme. The
+      // SystemUiOverlayStyle.light/dark presets are avoided because both also
+      // paint the Android navigation bar black.
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarBrightness: brightness,
+          statusBarIconBrightness: brightness == Brightness.dark
+              ? Brightness.light
+              : Brightness.dark,
+        ),
+        child: CalarmPatternBackground(
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 480),
-                    child: content,
+                    constraints: BoxConstraints(
+                      minHeight: (constraints.maxHeight - 48).clamp(
+                        0,
+                        double.infinity,
+                      ),
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 480),
+                        child: content,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            );
-          },
+                );
+              },
+            ),
+          ),
         ),
       ),
     );
@@ -117,8 +134,10 @@ class _GateContent extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 64, color: Theme.of(context).colorScheme.primary),
-        const SizedBox(height: 20),
+        const CalarmMark(size: 160),
+        const SizedBox(height: 28),
+        Icon(icon, size: 28, color: Theme.of(context).colorScheme.secondary),
+        const SizedBox(height: 12),
         Text(
           title,
           textAlign: TextAlign.center,

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mirrors CalarmPalette in lib/core/theme/calarm_theme.dart -->
+<resources>
+    <color name="calarm_background">#1E262E</color>
+    <color name="calarm_on_background">#F0EEEB</color>
+    <color name="calarm_on_background_muted">#B3B8BE</color>
+    <color name="calarm_swipe_track">#39424B</color>
+    <color name="calarm_swipe_handle">#F0EEEB</color>
+    <color name="calarm_on_swipe_handle">#1E262E</color>
+</resources>

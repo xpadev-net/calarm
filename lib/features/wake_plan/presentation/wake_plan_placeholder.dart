@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/calarm_panel.dart';
+
 class WakePlanPlaceholder extends StatelessWidget {
   const WakePlanPlaceholder({super.key});
 
@@ -20,13 +22,8 @@ class _FeatureTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      title: Text(title),
-      subtitle: Text(subtitle),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-      ),
+    return CalarmPanel(
+      child: ListTile(title: Text(title), subtitle: Text(subtitle)),
     );
   }
 }
