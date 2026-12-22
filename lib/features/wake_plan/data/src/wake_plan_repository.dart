@@ -280,9 +280,27 @@ class WakePlanRepository {
       final persisted = await _database
           .select(_database.alarmOccurrenceRows)
           .get();
-      final identities = <_PersistedReservationIdentity>[
-        for (final row in persisted) _validatedPersistedIdentity(row),
-      ];
+      // Indexed both ways: the occurrence table keeps its history, so
+      // scanning it once per incoming occurrence gets slower over time.
+      final byOccurrenceId = <String, _PersistedReservationIdentity>{};
+      final byReservationId =
+          <String, Map<String, _PersistedReservationIdentity>>{};
+      void index(_PersistedReservationIdentity identity) {
+        final previous = byOccurrenceId[identity.occurrenceId];
+        if (previous != null) {
+          byReservationId[previous.reservationId]?.remove(
+            previous.occurrenceId,
+          );
+        }
+        byOccurrenceId[identity.occurrenceId] = identity;
+        (byReservationId[identity.reservationId] ??=
+                {})[identity.occurrenceId] =
+            identity;
+      }
+
+      for (final row in persisted) {
+        index(_validatedPersistedIdentity(row));
+      }
 
       final validationOrder = [...incoming]
         ..sort(
@@ -291,9 +309,7 @@ class WakePlanRepository {
         );
       for (final occurrence in validationOrder) {
         final reservationId = occurrence.reservationId;
-        final sameOccurrence = identities
-            .where((identity) => identity.occurrenceId == occurrence.id)
-            .firstOrNull;
+        final sameOccurrence = byOccurrenceId[occurrence.id];
         if (sameOccurrence != null &&
             (sameOccurrence.wakePlanId != occurrence.wakePlanId ||
                 (sameOccurrence.reservationWasExplicit &&
@@ -304,12 +320,8 @@ class WakePlanRepository {
             '${occurrence.id}',
           );
         }
-        final related = identities
-            .where(
-              (identity) =>
-                  identity.reservationId == reservationId &&
-                  identity.occurrenceId != occurrence.id,
-            )
+        final related = (byReservationId[reservationId]?.values ?? const [])
+            .where((identity) => identity.occurrenceId != occurrence.id)
             .toList(growable: false);
         if (related.any(
               (identity) => identity.wakePlanId != occurrence.wakePlanId,
@@ -326,17 +338,15 @@ class WakePlanRepository {
             '$reservationId',
           );
         }
-        identities
-          ..removeWhere((identity) => identity.occurrenceId == occurrence.id)
-          ..add(
-            _PersistedReservationIdentity(
-              occurrenceId: occurrence.id,
-              reservationId: reservationId,
-              wakePlanId: occurrence.wakePlanId,
-              generation: occurrence.reservationGeneration,
-              reservationWasExplicit: true,
-            ),
-          );
+        index(
+          _PersistedReservationIdentity(
+            occurrenceId: occurrence.id,
+            reservationId: reservationId,
+            wakePlanId: occurrence.wakePlanId,
+            generation: occurrence.reservationGeneration,
+            reservationWasExplicit: true,
+          ),
+        );
       }
 
       await _database.batch((batch) {

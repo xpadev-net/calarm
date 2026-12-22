@@ -152,6 +152,43 @@ void main() {
     expect(gateway.capabilityChecks, 2);
   });
 
+  testWidgets('resume keeps home mounted while capability is re-checked', (
+    tester,
+  ) async {
+    final gateway = _DelayedCapabilityGateway();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appNativeAlarmGatewayProvider.overrideWith((ref) => gateway),
+        ],
+        child: const CalarmApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final before = tester.state(find.byType(WeekCalendarPlaceholder));
+
+    final pending = gateway.pending = Completer<void>();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump();
+    expect(gateway.capabilityChecks, 2);
+    expect(find.byKey(alarmPermissionGateKey), findsNothing);
+    expect(tester.state(find.byType(WeekCalendarPlaceholder)), same(before));
+
+    // Visible, but not operable until the check confirms readiness.
+    final tools = find.byKey(const ValueKey<String>('home-tools-button'));
+    await tester.tap(tools, warnIfMissed: false);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Settings'), findsNothing);
+
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(WeekCalendarPlaceholder)), same(before));
+    await tester.tap(tools);
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
+  });
+
   for (final size in [const Size(320, 568), const Size(568, 320)]) {
     testWidgets('permission gate fits compact ${size.width}x${size.height}', (
       tester,
@@ -376,6 +413,66 @@ void main() {
   );
 
   testWidgets(
+    'unchanged holiday notifications collapse into one waiting pass',
+    (tester) async {
+      final database = WakePlanDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final repository = WakePlanRepository(database);
+      final gateway = FakeNativeAlarmGateway();
+      final service = _BlockingReconcileService(
+        repository: repository,
+        nativeAlarmGateway: gateway,
+      );
+      final holidays = StreamController<Set<CalendarDay>>();
+      addTearDown(holidays.close);
+      final holiday = CalendarDay(year: 2026, month: 7, day: 20);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appWakePlanRepositoryProvider.overrideWith(
+              (ref) async => repository,
+            ),
+            appNativeAlarmGatewayProvider.overrideWith((ref) => gateway),
+            appWakePlanServiceProvider.overrideWith((ref) async => service),
+            activeHolidaySetProvider.overrideWith((ref) => holidays.stream),
+          ],
+          child: const CalarmApp(),
+        ),
+      );
+      for (var i = 0; i < 3; i++) {
+        holidays.add({holiday});
+        await tester.pump();
+        await tester.pump();
+      }
+      expect(service.calls, 1);
+
+      // The capability pass ends and the single waiting holiday pass starts.
+      final capabilityPass = service.release;
+      final holidayPass = service.release = Completer<void>();
+      capabilityPass.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(service.calls, 2);
+
+      // Notifications during that pass earn exactly one follow-up.
+      for (var i = 0; i < 3; i++) {
+        holidays.add({holiday});
+        await tester.pump();
+        await tester.pump();
+      }
+      expect(service.calls, 2);
+      holidayPass.complete();
+      await tester.pumpAndSettle();
+      expect(service.calls, 3);
+
+      holidays.add(const {});
+      await tester.pumpAndSettle();
+      expect(service.calls, 4);
+    },
+  );
+
+  testWidgets(
     'admits resume during startup reconciliation and runs a fresh pass safely',
     (tester) async {
       final database = WakePlanDatabase(NativeDatabase.memory());
@@ -590,6 +687,23 @@ Future<void> _expectHomeSurfacesReachable(WidgetTester tester) async {
   }
 }
 
+class _BlockingReconcileService extends WakePlanService {
+  _BlockingReconcileService({
+    required super.repository,
+    required super.nativeAlarmGateway,
+  }) : super(coordinator: WakePlanMutationCoordinator());
+
+  var release = Completer<void>();
+  var calls = 0;
+
+  @override
+  Future<List<WakePlanSchedulingResult>> reconcileSchedules() async {
+    calls += 1;
+    await release.future;
+    return const [];
+  }
+}
+
 class _BlockingScheduleGateway extends FakeNativeAlarmGateway {
   final firstScheduleStarted = Completer<void>();
   final releaseFirstSchedule = Completer<void>();
@@ -653,6 +767,17 @@ class _CountingCapabilityGateway extends FakeNativeAlarmGateway {
   Future<NativeAlarmCapability> getCapability() async {
     capabilityChecks += 1;
     return super.getCapability();
+  }
+}
+
+class _DelayedCapabilityGateway extends _CountingCapabilityGateway {
+  Completer<void>? pending;
+
+  @override
+  Future<NativeAlarmCapability> getCapability() async {
+    final result = await super.getCapability();
+    await pending?.future;
+    return result;
   }
 }
 
