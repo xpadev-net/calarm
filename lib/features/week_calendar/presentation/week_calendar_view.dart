@@ -279,8 +279,8 @@ class _WeekCalendarViewState extends State<WeekCalendarView> {
                           ),
                         ),
                         if (widget.showExternalEvents)
-                          const SizedBox(
-                            height: externalCalendarAllDayRowHeight,
+                          SizedBox(
+                            height: externalCalendarAllDayRowHeight(context),
                           ),
                         Expanded(
                           child: ClipRect(

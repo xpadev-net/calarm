@@ -3,6 +3,7 @@ import 'package:calarm/features/external_calendar/application/external_calendar_
 import 'package:calarm/features/external_calendar/data/device_calendar_gateway.dart';
 import 'package:calarm/features/external_calendar/data/external_calendar_settings_repository.dart';
 import 'package:calarm/features/external_calendar/domain/external_calendar.dart';
+import 'package:calarm/features/external_calendar/presentation/external_calendar_event_layer.dart';
 import 'package:calarm/features/external_calendar/presentation/external_calendar_settings_panel.dart';
 import 'package:calarm/features/wake_plan/data/wake_plan_data.dart';
 import 'package:calarm/features/week_calendar/week_calendar.dart';
@@ -18,6 +19,7 @@ class _FakeGateway implements DeviceCalendarGateway {
   var openSettingsCount = 0;
   final fetchedIds = <Set<String>>[];
   var events = <ExternalCalendarEvent>[];
+  Object? listError;
   var calendars = [
     _calendar('work', isGoogle: true),
     _calendar('hidden', isGoogle: true, isVisible: false),
@@ -37,7 +39,12 @@ class _FakeGateway implements DeviceCalendarGateway {
   Future<void> openSettings() async => openSettingsCount += 1;
 
   @override
-  Future<List<ExternalCalendar>> listCalendars() async => calendars;
+  Future<List<ExternalCalendar>> listCalendars() async {
+    if (listError case final error?) {
+      throw error;
+    }
+    return calendars;
+  }
 
   @override
   Future<List<ExternalCalendarEvent>> fetchEvents({
@@ -173,6 +180,48 @@ void main() {
     expect(state.isActive, isFalse);
   });
 
+  test('refresh recovers from a failed start', () async {
+    await repository.save(const ExternalCalendarSettings(isEnabled: true));
+    gateway
+      ..status = CalendarPermissionStatus.granted
+      ..listError = StateError('provider is down');
+    await expectLater(
+      container.read(externalCalendarProvider.future),
+      throwsStateError,
+    );
+
+    gateway.listError = null;
+    await container.read(notifier).refresh();
+    expect(
+      container.read(externalCalendarProvider).requireValue.isActive,
+      isTrue,
+    );
+  });
+
+  test('a failed load after turning on is shown, then recovers', () async {
+    gateway.listError = StateError('provider is down');
+    await container.read(notifier).setEnabled(true);
+    final failed = container.read(externalCalendarProvider);
+    expect(failed.hasError, isTrue);
+    expect(failed.value?.settings.isEnabled, isTrue);
+
+    gateway.listError = null;
+    await container.read(notifier).refresh();
+    expect(
+      container.read(externalCalendarProvider).requireValue.isActive,
+      isTrue,
+    );
+  });
+
+  test('can be turned off after a failed load', () async {
+    gateway.listError = StateError('provider is down');
+    await container.read(notifier).setEnabled(true);
+    await container.read(notifier).setEnabled(false);
+
+    expect(container.read(externalCalendarProvider).hasError, isFalse);
+    expect((await repository.fetch()).isEnabled, isFalse);
+  });
+
   testWidgets('settings explain a denied permission', (tester) async {
     gateway.answer = CalendarPermissionStatus.denied;
     await tester.pumpWidget(
@@ -209,6 +258,46 @@ void main() {
     await tester.pumpAndSettle();
 
     expect((await repository.fetch()).selectedCalendarIds, {'work', 'icloud'});
+  });
+
+  testWidgets('all-day events fit a narrow day with large text', (
+    tester,
+  ) async {
+    final day = CalendarDay(year: 2026, month: 7, day: 8);
+    gateway.events = [
+      for (var i = 0; i < 12; i += 1)
+        AllDayCalendarEvent(
+          id: '$i',
+          calendarId: 'work',
+          title: 'Trip',
+          color: 0xFF336699,
+          startDay: day,
+          endDayExclusive: day.addDays(1),
+        ),
+    ];
+    await container.read(notifier).setEnabled(true);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: MediaQuery.withClampedTextScaling(
+            minScaleFactor: 3,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 38,
+                child: Material(child: ExternalCalendarAllDayCell(day: day)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final cell = tester.getRect(find.byType(ExternalCalendarAllDayCell));
+    expect(tester.getRect(find.text('+11')).bottom, lessThan(cell.bottom));
   });
 
   for (final visibleDays in [1, 3, 7]) {

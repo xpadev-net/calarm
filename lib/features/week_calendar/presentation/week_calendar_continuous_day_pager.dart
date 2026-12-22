@@ -330,7 +330,7 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
             Padding(
               padding: EdgeInsets.only(
                 bottom: widget.showExternalEvents
-                    ? externalCalendarAllDayRowHeight
+                    ? externalCalendarAllDayRowHeight(context)
                     : 0,
               ),
               child: const Opacity(

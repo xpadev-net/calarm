@@ -95,6 +95,7 @@ class DeviceCalendarBridgeTest {
             listOf(2L, 5L, null, DAY, 3 * DAY, 1, -1, null, 0),
             listOf(3L, 5L, "Canceled", 0L, 1L, 0, -1, Events.STATUS_CANCELED, 0),
             listOf(4L, 5L, "Declined", 0L, 1L, 0, -1, confirmed, declined),
+            listOf(5L, 5L, "No end", DAY, DAY, 1, -1, confirmed, accepted),
         )
 
         val events = invoke(
@@ -102,7 +103,7 @@ class DeviceCalendarBridgeTest {
             mapOf("startMillis" to 10 * DAY, "endMillis" to 11 * DAY, "calendarIds" to listOf("5")),
         ).value as List<*>
 
-        assertEquals(listOf("1", "2"), events.map { (it as Map<*, *>)["id"] })
+        assertEquals(listOf("1", "2", "5"), events.map { (it as Map<*, *>)["id"] })
         val timed = events[0] as Map<*, *>
         assertEquals(1000L, timed["startMillis"])
         assertEquals(2000L, timed["endMillis"])
@@ -110,6 +111,7 @@ class DeviceCalendarBridgeTest {
         assertEquals("", allDay["title"])
         assertEquals(1L, allDay["startDay"])
         assertEquals(3L, allDay["endDayExclusive"])
+        assertEquals(2L, (events[2] as Map<*, *>)["endDayExclusive"])
         assertEquals("calendar_id IN (5)", provider.lastSelection)
         assertEquals(
             listOf((9 * DAY).toString(), (12 * DAY).toString()),

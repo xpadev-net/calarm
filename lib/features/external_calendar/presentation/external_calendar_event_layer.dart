@@ -7,7 +7,9 @@ import '../domain/external_calendar.dart';
 import '../domain/external_calendar_layout.dart';
 
 /// Height reserved for one day's all-day events under the date header.
-const double externalCalendarAllDayRowHeight = 24;
+/// Follows the text size, like the header above it.
+double externalCalendarAllDayRowHeight(BuildContext context) =>
+    8 + MediaQuery.textScalerOf(context).scale(16);
 
 /// Draws the device calendar's timed events behind the wake plans.
 ///
@@ -109,12 +111,12 @@ class ExternalCalendarAllDayCell extends ConsumerWidget {
         if (event is AllDayCalendarEvent && event.occursOn(day)) event,
     ];
     if (events.isEmpty) {
-      return const SizedBox(height: externalCalendarAllDayRowHeight);
+      return SizedBox(height: externalCalendarAllDayRowHeight(context));
     }
 
     final style = Theme.of(context).textTheme.labelSmall;
     return SizedBox(
-      height: externalCalendarAllDayRowHeight,
+      height: externalCalendarAllDayRowHeight(context),
       child: Tooltip(
         message: events.map((event) => event.displayTitle).join('\n'),
         triggerMode: TooltipTriggerMode.tap,
@@ -124,19 +126,31 @@ class ExternalCalendarAllDayCell extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(1, 0, 1, 4),
             child: _EventSurface(
               color: Color(events.first.color),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      events.first.displayTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: style,
+              child: LayoutBuilder(
+                builder: (context, constraints) => Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        events.first.displayTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style,
+                      ),
                     ),
-                  ),
-                  if (events.length > 1)
-                    Text('+${events.length - 1}', style: style),
-                ],
+                    if (events.length > 1)
+                      // Large text can make even this wider than a day.
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: constraints.maxWidth,
+                        ),
+                        child: Text(
+                          '+${events.length - 1}',
+                          maxLines: 1,
+                          style: style,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

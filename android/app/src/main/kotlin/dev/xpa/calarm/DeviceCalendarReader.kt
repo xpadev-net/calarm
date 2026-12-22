@@ -82,9 +82,11 @@ internal class DeviceCalendarReader(private val resolver: ContentResolver) {
                     "color" to it.getInt(6),
                     "allDay" to allDay,
                 ) + if (allDay) {
+                    val startDay = Math.floorDiv(begin, DAY_MILLIS)
                     mapOf(
-                        "startDay" to Math.floorDiv(begin, DAY_MILLIS),
-                        "endDayExclusive" to Math.floorDiv(end, DAY_MILLIS),
+                        "startDay" to startDay,
+                        // Some sources store a one-day event with end == begin.
+                        "endDayExclusive" to maxOf(startDay + 1, Math.floorDiv(end, DAY_MILLIS)),
                     )
                 } else {
                     mapOf("startMillis" to begin, "endMillis" to end)

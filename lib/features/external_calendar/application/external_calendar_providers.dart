@@ -65,7 +65,7 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
       if (isEnabled &&
           await gateway.requestPermission() !=
               CalendarPermissionStatus.granted) {
-        final current = await future;
+        final current = await _current();
         state = AsyncData(
           ExternalCalendarState(
             settings: current.settings,
@@ -74,7 +74,7 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
         );
         return;
       }
-      final current = await future;
+      final current = await _current();
       await _save(
         ExternalCalendarSettings(
           isEnabled: isEnabled,
@@ -86,7 +86,7 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
 
   Future<void> setCalendarSelected(String calendarId, bool isSelected) {
     return _enqueue(() async {
-      final current = await future;
+      final current = await _current();
       final ids = {...current.selectedCalendarIds};
       if (isSelected) {
         ids.add(calendarId);
@@ -105,6 +105,11 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
   /// Picks up permission, account and event changes made outside the app.
   Future<void> refresh() {
     return _enqueue(() async {
+      if (state.hasError) {
+        ref.invalidateSelf();
+        await future;
+        return;
+      }
       final current = await future;
       if (!current.settings.isEnabled) {
         // Access may have been granted in the OS settings after a denial;
@@ -123,12 +128,21 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
     });
   }
 
+  /// Keeps working after a failed load, so that this can still be turned off.
+  Future<ExternalCalendarState> _current() async => state.value ?? await future;
+
   Future<void> _save(ExternalCalendarSettings settings) async {
     final repository = await ref.read(
       externalCalendarSettingsRepositoryProvider.future,
     );
     await repository.save(settings);
-    state = AsyncData(await _load(settings));
+    try {
+      state = AsyncData(await _load(settings));
+    } catch (error, stackTrace) {
+      // The settings are stored by now: show them along with the error.
+      state = AsyncData(ExternalCalendarState(settings: settings));
+      state = AsyncError(error, stackTrace);
+    }
   }
 
   Future<ExternalCalendarState> _load(ExternalCalendarSettings settings) async {
