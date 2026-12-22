@@ -3635,6 +3635,285 @@ class HolidayFetchMetadataRowsCompanion
   }
 }
 
+class $ExternalCalendarSettingsRowsTable extends ExternalCalendarSettingsRows
+    with
+        TableInfo<
+          $ExternalCalendarSettingsRowsTable,
+          ExternalCalendarSettingsRow
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ExternalCalendarSettingsRowsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isEnabledMeta = const VerificationMeta(
+    'isEnabled',
+  );
+  @override
+  late final GeneratedColumn<bool> isEnabled = GeneratedColumn<bool>(
+    'is_enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_enabled" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _selectedCalendarIdsMeta =
+      const VerificationMeta('selectedCalendarIds');
+  @override
+  late final GeneratedColumn<String> selectedCalendarIds =
+      GeneratedColumn<String>(
+        'selected_calendar_ids',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  @override
+  List<GeneratedColumn> get $columns => [id, isEnabled, selectedCalendarIds];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'external_calendar_settings_rows';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ExternalCalendarSettingsRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('is_enabled')) {
+      context.handle(
+        _isEnabledMeta,
+        isEnabled.isAcceptableOrUnknown(data['is_enabled']!, _isEnabledMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_isEnabledMeta);
+    }
+    if (data.containsKey('selected_calendar_ids')) {
+      context.handle(
+        _selectedCalendarIdsMeta,
+        selectedCalendarIds.isAcceptableOrUnknown(
+          data['selected_calendar_ids']!,
+          _selectedCalendarIdsMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ExternalCalendarSettingsRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ExternalCalendarSettingsRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      isEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_enabled'],
+      )!,
+      selectedCalendarIds: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}selected_calendar_ids'],
+      ),
+    );
+  }
+
+  @override
+  $ExternalCalendarSettingsRowsTable createAlias(String alias) {
+    return $ExternalCalendarSettingsRowsTable(attachedDatabase, alias);
+  }
+}
+
+class ExternalCalendarSettingsRow extends DataClass
+    implements Insertable<ExternalCalendarSettingsRow> {
+  final int id;
+  final bool isEnabled;
+
+  /// JSON array of calendar ids, or null until the user picks calendars.
+  final String? selectedCalendarIds;
+  const ExternalCalendarSettingsRow({
+    required this.id,
+    required this.isEnabled,
+    this.selectedCalendarIds,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['is_enabled'] = Variable<bool>(isEnabled);
+    if (!nullToAbsent || selectedCalendarIds != null) {
+      map['selected_calendar_ids'] = Variable<String>(selectedCalendarIds);
+    }
+    return map;
+  }
+
+  ExternalCalendarSettingsRowsCompanion toCompanion(bool nullToAbsent) {
+    return ExternalCalendarSettingsRowsCompanion(
+      id: Value(id),
+      isEnabled: Value(isEnabled),
+      selectedCalendarIds: selectedCalendarIds == null && nullToAbsent
+          ? const Value.absent()
+          : Value(selectedCalendarIds),
+    );
+  }
+
+  factory ExternalCalendarSettingsRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ExternalCalendarSettingsRow(
+      id: serializer.fromJson<int>(json['id']),
+      isEnabled: serializer.fromJson<bool>(json['isEnabled']),
+      selectedCalendarIds: serializer.fromJson<String?>(
+        json['selectedCalendarIds'],
+      ),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'isEnabled': serializer.toJson<bool>(isEnabled),
+      'selectedCalendarIds': serializer.toJson<String?>(selectedCalendarIds),
+    };
+  }
+
+  ExternalCalendarSettingsRow copyWith({
+    int? id,
+    bool? isEnabled,
+    Value<String?> selectedCalendarIds = const Value.absent(),
+  }) => ExternalCalendarSettingsRow(
+    id: id ?? this.id,
+    isEnabled: isEnabled ?? this.isEnabled,
+    selectedCalendarIds: selectedCalendarIds.present
+        ? selectedCalendarIds.value
+        : this.selectedCalendarIds,
+  );
+  ExternalCalendarSettingsRow copyWithCompanion(
+    ExternalCalendarSettingsRowsCompanion data,
+  ) {
+    return ExternalCalendarSettingsRow(
+      id: data.id.present ? data.id.value : this.id,
+      isEnabled: data.isEnabled.present ? data.isEnabled.value : this.isEnabled,
+      selectedCalendarIds: data.selectedCalendarIds.present
+          ? data.selectedCalendarIds.value
+          : this.selectedCalendarIds,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ExternalCalendarSettingsRow(')
+          ..write('id: $id, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('selectedCalendarIds: $selectedCalendarIds')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, isEnabled, selectedCalendarIds);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ExternalCalendarSettingsRow &&
+          other.id == this.id &&
+          other.isEnabled == this.isEnabled &&
+          other.selectedCalendarIds == this.selectedCalendarIds);
+}
+
+class ExternalCalendarSettingsRowsCompanion
+    extends UpdateCompanion<ExternalCalendarSettingsRow> {
+  final Value<int> id;
+  final Value<bool> isEnabled;
+  final Value<String?> selectedCalendarIds;
+  const ExternalCalendarSettingsRowsCompanion({
+    this.id = const Value.absent(),
+    this.isEnabled = const Value.absent(),
+    this.selectedCalendarIds = const Value.absent(),
+  });
+  ExternalCalendarSettingsRowsCompanion.insert({
+    this.id = const Value.absent(),
+    required bool isEnabled,
+    this.selectedCalendarIds = const Value.absent(),
+  }) : isEnabled = Value(isEnabled);
+  static Insertable<ExternalCalendarSettingsRow> custom({
+    Expression<int>? id,
+    Expression<bool>? isEnabled,
+    Expression<String>? selectedCalendarIds,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (isEnabled != null) 'is_enabled': isEnabled,
+      if (selectedCalendarIds != null)
+        'selected_calendar_ids': selectedCalendarIds,
+    });
+  }
+
+  ExternalCalendarSettingsRowsCompanion copyWith({
+    Value<int>? id,
+    Value<bool>? isEnabled,
+    Value<String?>? selectedCalendarIds,
+  }) {
+    return ExternalCalendarSettingsRowsCompanion(
+      id: id ?? this.id,
+      isEnabled: isEnabled ?? this.isEnabled,
+      selectedCalendarIds: selectedCalendarIds ?? this.selectedCalendarIds,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (isEnabled.present) {
+      map['is_enabled'] = Variable<bool>(isEnabled.value);
+    }
+    if (selectedCalendarIds.present) {
+      map['selected_calendar_ids'] = Variable<String>(
+        selectedCalendarIds.value,
+      );
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ExternalCalendarSettingsRowsCompanion(')
+          ..write('id: $id, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('selectedCalendarIds: $selectedCalendarIds')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$WakePlanDatabase extends GeneratedDatabase {
   _$WakePlanDatabase(QueryExecutor e) : super(e);
   $WakePlanDatabaseManager get managers => $WakePlanDatabaseManager(this);
@@ -3651,6 +3930,8 @@ abstract class _$WakePlanDatabase extends GeneratedDatabase {
   );
   late final $HolidayFetchMetadataRowsTable holidayFetchMetadataRows =
       $HolidayFetchMetadataRowsTable(this);
+  late final $ExternalCalendarSettingsRowsTable externalCalendarSettingsRows =
+      $ExternalCalendarSettingsRowsTable(this);
   late final Index alarmOccurrenceWakePlanId = Index(
     'alarm_occurrence_wake_plan_id',
     'CREATE INDEX alarm_occurrence_wake_plan_id ON alarm_occurrence_rows (wake_plan_id)',
@@ -3670,6 +3951,7 @@ abstract class _$WakePlanDatabase extends GeneratedDatabase {
     appSettingsRows,
     holidayCacheRows,
     holidayFetchMetadataRows,
+    externalCalendarSettingsRows,
     alarmOccurrenceWakePlanId,
     wakePlanOccurrenceExceptionWakePlanId,
   ];
@@ -5959,6 +6241,183 @@ typedef $$HolidayFetchMetadataRowsTableProcessedTableManager =
       HolidayFetchMetadataRow,
       PrefetchHooks Function()
     >;
+typedef $$ExternalCalendarSettingsRowsTableCreateCompanionBuilder =
+    ExternalCalendarSettingsRowsCompanion Function({
+      Value<int> id,
+      required bool isEnabled,
+      Value<String?> selectedCalendarIds,
+    });
+typedef $$ExternalCalendarSettingsRowsTableUpdateCompanionBuilder =
+    ExternalCalendarSettingsRowsCompanion Function({
+      Value<int> id,
+      Value<bool> isEnabled,
+      Value<String?> selectedCalendarIds,
+    });
+
+class $$ExternalCalendarSettingsRowsTableFilterComposer
+    extends Composer<_$WakePlanDatabase, $ExternalCalendarSettingsRowsTable> {
+  $$ExternalCalendarSettingsRowsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get selectedCalendarIds => $composableBuilder(
+    column: $table.selectedCalendarIds,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ExternalCalendarSettingsRowsTableOrderingComposer
+    extends Composer<_$WakePlanDatabase, $ExternalCalendarSettingsRowsTable> {
+  $$ExternalCalendarSettingsRowsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get selectedCalendarIds => $composableBuilder(
+    column: $table.selectedCalendarIds,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ExternalCalendarSettingsRowsTableAnnotationComposer
+    extends Composer<_$WakePlanDatabase, $ExternalCalendarSettingsRowsTable> {
+  $$ExternalCalendarSettingsRowsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<bool> get isEnabled =>
+      $composableBuilder(column: $table.isEnabled, builder: (column) => column);
+
+  GeneratedColumn<String> get selectedCalendarIds => $composableBuilder(
+    column: $table.selectedCalendarIds,
+    builder: (column) => column,
+  );
+}
+
+class $$ExternalCalendarSettingsRowsTableTableManager
+    extends
+        RootTableManager<
+          _$WakePlanDatabase,
+          $ExternalCalendarSettingsRowsTable,
+          ExternalCalendarSettingsRow,
+          $$ExternalCalendarSettingsRowsTableFilterComposer,
+          $$ExternalCalendarSettingsRowsTableOrderingComposer,
+          $$ExternalCalendarSettingsRowsTableAnnotationComposer,
+          $$ExternalCalendarSettingsRowsTableCreateCompanionBuilder,
+          $$ExternalCalendarSettingsRowsTableUpdateCompanionBuilder,
+          (
+            ExternalCalendarSettingsRow,
+            BaseReferences<
+              _$WakePlanDatabase,
+              $ExternalCalendarSettingsRowsTable,
+              ExternalCalendarSettingsRow
+            >,
+          ),
+          ExternalCalendarSettingsRow,
+          PrefetchHooks Function()
+        > {
+  $$ExternalCalendarSettingsRowsTableTableManager(
+    _$WakePlanDatabase db,
+    $ExternalCalendarSettingsRowsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ExternalCalendarSettingsRowsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$ExternalCalendarSettingsRowsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ExternalCalendarSettingsRowsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<bool> isEnabled = const Value.absent(),
+                Value<String?> selectedCalendarIds = const Value.absent(),
+              }) => ExternalCalendarSettingsRowsCompanion(
+                id: id,
+                isEnabled: isEnabled,
+                selectedCalendarIds: selectedCalendarIds,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required bool isEnabled,
+                Value<String?> selectedCalendarIds = const Value.absent(),
+              }) => ExternalCalendarSettingsRowsCompanion.insert(
+                id: id,
+                isEnabled: isEnabled,
+                selectedCalendarIds: selectedCalendarIds,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ExternalCalendarSettingsRowsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$WakePlanDatabase,
+      $ExternalCalendarSettingsRowsTable,
+      ExternalCalendarSettingsRow,
+      $$ExternalCalendarSettingsRowsTableFilterComposer,
+      $$ExternalCalendarSettingsRowsTableOrderingComposer,
+      $$ExternalCalendarSettingsRowsTableAnnotationComposer,
+      $$ExternalCalendarSettingsRowsTableCreateCompanionBuilder,
+      $$ExternalCalendarSettingsRowsTableUpdateCompanionBuilder,
+      (
+        ExternalCalendarSettingsRow,
+        BaseReferences<
+          _$WakePlanDatabase,
+          $ExternalCalendarSettingsRowsTable,
+          ExternalCalendarSettingsRow
+        >,
+      ),
+      ExternalCalendarSettingsRow,
+      PrefetchHooks Function()
+    >;
 
 class $WakePlanDatabaseManager {
   final _$WakePlanDatabase _db;
@@ -5981,5 +6440,11 @@ class $WakePlanDatabaseManager {
       $$HolidayFetchMetadataRowsTableTableManager(
         _db,
         _db.holidayFetchMetadataRows,
+      );
+  $$ExternalCalendarSettingsRowsTableTableManager
+  get externalCalendarSettingsRows =>
+      $$ExternalCalendarSettingsRowsTableTableManager(
+        _db,
+        _db.externalCalendarSettingsRows,
       );
 }

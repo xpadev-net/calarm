@@ -104,6 +104,19 @@ class HolidayFetchMetadataRows extends Table {
   Set<Column<Object>> get primaryKey => {region};
 }
 
+/// Single-row settings for showing device calendar events.
+@DataClassName('ExternalCalendarSettingsRow')
+class ExternalCalendarSettingsRows extends Table {
+  IntColumn get id => integer()();
+  BoolColumn get isEnabled => boolean()();
+
+  /// JSON array of calendar ids, or null until the user picks calendars.
+  TextColumn get selectedCalendarIds => text().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
 @DriftDatabase(
   tables: [
     WakePlanRows,
@@ -112,13 +125,14 @@ class HolidayFetchMetadataRows extends Table {
     AppSettingsRows,
     HolidayCacheRows,
     HolidayFetchMetadataRows,
+    ExternalCalendarSettingsRows,
   ],
 )
 class WakePlanDatabase extends _$WakePlanDatabase {
   WakePlanDatabase(super.executor);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration {
@@ -268,6 +282,18 @@ class WakePlanDatabase extends _$WakePlanDatabase {
           )) {
             await migrator.createTable(wakePlanOccurrenceExceptionRows);
             await migrator.createIndex(wakePlanOccurrenceExceptionWakePlanId);
+          }
+        }
+        if (from < 6) {
+          final existingTables = await customSelect(
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+          ).get();
+          final hasSettingsTable = existingTables.any(
+            (row) =>
+                row.read<String>('name') == 'external_calendar_settings_rows',
+          );
+          if (!hasSettingsTable) {
+            await migrator.createTable(externalCalendarSettingsRows);
           }
         }
       },

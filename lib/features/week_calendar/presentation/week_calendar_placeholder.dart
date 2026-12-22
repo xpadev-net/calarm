@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/bootstrap/app_bootstrap.dart';
 import '../../../core/platform/native_alarm_gateway.dart';
 import '../../../core/time/time.dart';
+import '../../external_calendar/application/external_calendar_providers.dart';
 import '../../settings/application/wake_plan_defaults_controller.dart';
 import '../../settings/application/alarm_health_controller.dart';
 import '../../wake_plan/application/holiday_set_provider.dart';
@@ -160,6 +161,8 @@ class _WeekCalendarPlaceholderState
     final defaults = ref.watch(wakePlanDefaultsProvider);
     final holidays = ref.watch(activeHolidaySetProvider);
     final exceptions = ref.watch(weekCalendarWakePlanExceptionsProvider);
+    final externalCalendar = ref.watch(externalCalendarProvider);
+    _logProviderError('External calendar', externalCalendar);
     _logProviderError('Wake plans', wakePlans);
     _logProviderError('Wake plan defaults', defaults);
     _logProviderError('Wake plan exceptions', exceptions);
@@ -191,6 +194,7 @@ class _WeekCalendarPlaceholderState
               hourHeight: _hourHeight,
               visibleDays: widget.visibleDays,
               bottomPadding: widget.bottomPadding,
+              showExternalEvents: externalCalendar.value?.isActive ?? false,
               draftDuration:
                   _draftTapDuration ?? currentDefaults.defaultStartOffset,
               onHourHeightChanged: _setHourHeight,

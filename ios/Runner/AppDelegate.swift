@@ -4,6 +4,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var alarmKitBridge: AlarmKitBridge?
+  private var deviceCalendarBridge: DeviceCalendarBridge?
 
   override func application(
     _ application: UIApplication,
@@ -15,6 +16,9 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     alarmKitBridge = AlarmKitBridge(
+      messenger: engineBridge.applicationRegistrar.messenger()
+    )
+    deviceCalendarBridge = DeviceCalendarBridge(
       messenger: engineBridge.applicationRegistrar.messenger()
     )
   }

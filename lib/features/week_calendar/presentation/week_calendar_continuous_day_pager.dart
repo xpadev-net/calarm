@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/time/time.dart';
+import '../../external_calendar/presentation/external_calendar_event_layer.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../model/week_calendar_interaction.dart';
 import 'week_calendar_block_inputs.dart';
@@ -38,6 +39,7 @@ class WeekCalendarContinuousDayPager extends StatefulWidget {
     required this.draftInteractionEnabled,
     required this.recenterRequest,
     this.bottomPadding = 0,
+    this.showExternalEvents = false,
   });
 
   final CalendarDay anchorDay;
@@ -56,6 +58,7 @@ class WeekCalendarContinuousDayPager extends StatefulWidget {
   final bool draftInteractionEnabled;
   final int recenterRequest;
   final double bottomPadding;
+  final bool showExternalEvents;
 
   @override
   State<WeekCalendarContinuousDayPager> createState() =>
@@ -324,9 +327,18 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
       children: [
         Stack(
           children: [
-            const Opacity(
-              opacity: 0,
-              child: IgnorePointer(child: WeekCalendarDateHeaderSizingProbe()),
+            Padding(
+              padding: EdgeInsets.only(
+                bottom: widget.showExternalEvents
+                    ? externalCalendarAllDayRowHeight
+                    : 0,
+              ),
+              child: const Opacity(
+                opacity: 0,
+                child: IgnorePointer(
+                  child: WeekCalendarDateHeaderSizingProbe(),
+                ),
+              ),
             ),
             Positioned.fill(
               child: Row(
@@ -339,6 +351,7 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
                       visibleDays: widget.visibleDays,
                       now: widget.now,
                       holidays: widget.holidays,
+                      showExternalEvents: widget.showExternalEvents,
                     ),
                   ),
                 ],
@@ -542,6 +555,12 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
                 hourHeight: _displayHourHeight,
                 snapIntervalMinutes: snapIntervalMinutes,
               ),
+              if (widget.showExternalEvents)
+                ExternalCalendarEventLayer(
+                  range: week,
+                  pixelsPerMinute: _pixelsPerMinute,
+                  dayWidth: constraints.maxWidth,
+                ),
               if (_tapPreviewDay == day)
                 if (_tapPreviewTarget case final preview?)
                   for (final segment in weekCalendarTapPreviewSegments(
@@ -612,6 +631,7 @@ class _ScrollSyncedDateHeader extends StatelessWidget {
     required this.visibleDays,
     required this.now,
     this.holidays = const {},
+    this.showExternalEvents = false,
   });
 
   final ValueListenable<double> pageListenable;
@@ -619,6 +639,7 @@ class _ScrollSyncedDateHeader extends StatelessWidget {
   final int visibleDays;
   final DateTime now;
   final Set<CalendarDay> holidays;
+  final bool showExternalEvents;
 
   @override
   Widget build(BuildContext context) {
@@ -668,13 +689,22 @@ class _ScrollSyncedDateHeader extends StatelessWidget {
   }
 
   Widget _buildCell(CalendarDay day, CalendarDay today) {
+    final header = WeekCalendarDateHeaderCell(
+      weekdayLabel: weekCalendarWeekdayLabel(day.weekday),
+      dayLabel: '${day.day}',
+      highlighted: day == today,
+      dayKind: weekCalendarDateHeaderDayKind(day, holidays),
+    );
     return RepaintBoundary(
-      child: WeekCalendarDateHeaderCell(
-        weekdayLabel: weekCalendarWeekdayLabel(day.weekday),
-        dayLabel: '${day.day}',
-        highlighted: day == today,
-        dayKind: weekCalendarDateHeaderDayKind(day, holidays),
-      ),
+      child: showExternalEvents
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                header,
+                ExternalCalendarAllDayCell(day: day),
+              ],
+            )
+          : header,
     );
   }
 }
