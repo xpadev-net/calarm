@@ -200,6 +200,7 @@ class _LoadFailure extends ConsumerWidget {
           }
         },
         child: SizedBox(
+          width: double.infinity,
           height: externalCalendarAllDayRowHeight(context),
           child: Icon(
             Icons.sync_problem,

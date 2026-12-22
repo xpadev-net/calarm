@@ -203,15 +203,17 @@ final externalCalendarMonthEventsProvider = FutureProvider.autoDispose
       }
     }, retry: (_, _) => null);
 
-/// Whether [day] shows no events because reading them failed.
+/// Whether the last attempt to read the events of [day] failed. Events kept
+/// from before may belong to another calendar selection, so they don't count.
 bool watchExternalCalendarFailure(WidgetRef ref, CalendarDay day) {
   if (ref.watch(externalCalendarProvider).value?.loadFailed ?? false) {
     return true;
   }
-  final events = ref.watch(
-    externalCalendarMonthEventsProvider((year: day.year, month: day.month)),
-  );
-  return events.hasError && !events.hasValue;
+  return ref
+      .watch(
+        externalCalendarMonthEventsProvider((year: day.year, month: day.month)),
+      )
+      .hasError;
 }
 
 /// The loaded events of every month [range] touches. May include events

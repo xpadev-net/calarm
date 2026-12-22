@@ -258,15 +258,21 @@ void main() {
   testWidgets('a day whose events failed to load offers a retry', (
     tester,
   ) async {
+    // Starts with nothing selected, so an empty month loads successfully.
     await container.read(notifier).setEnabled(true);
-    gateway.fetchError = StateError('provider is down');
+    await container.read(notifier).setCalendarSelected('work', false);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
           home: Material(
-            child: ExternalCalendarAllDayCell(
-              day: CalendarDay(year: 2026, month: 7, day: 8),
+            // Like the 1-day view, this doesn't stretch its children.
+            child: Column(
+              children: [
+                ExternalCalendarAllDayCell(
+                  day: CalendarDay(year: 2026, month: 7, day: 8),
+                ),
+              ],
             ),
           ),
         ),
@@ -274,7 +280,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     final retry = find.byIcon(Icons.sync_problem);
+    expect(retry, findsNothing);
+
+    gateway.fetchError = StateError('provider is down');
+    await container.read(notifier).setCalendarSelected('work', true);
+    await tester.pumpAndSettle();
     expect(retry, findsOneWidget);
+    expect(tester.getSize(find.byType(ExternalCalendarAllDayCell)).width, 800);
 
     gateway.fetchError = null;
     await tester.tap(retry);
