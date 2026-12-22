@@ -74,14 +74,17 @@ class _EventBlock extends StatelessWidget {
       alwaysUse24HourFormat: true,
     );
 
+    final startDate = localizations.formatMediumDate(event.startAt);
+    final endDate = localizations.formatMediumDate(event.endAt);
+    final end = endDate == startDate
+        ? time(event.endAt)
+        : '$endDate, ${time(event.endAt)}';
+
     return Semantics(
       // Otherwise every event merges into the grid's own tap node.
       container: true,
       label:
-          '${event.displayTitle}, '
-          '${localizations.formatMediumDate(event.startAt)}, '
-          '${time(event.startAt)} to '
-          '${time(event.endAt)}',
+          '${event.displayTitle}, $startDate, ${time(event.startAt)} to $end',
       excludeSemantics: true,
       child: Padding(
         padding: const EdgeInsets.all(1),

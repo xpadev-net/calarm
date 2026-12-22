@@ -353,6 +353,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(
+      find.bySemanticsLabel(
+        'Conference, Tue, Jul 7, 09:00 to Thu, Jul 9, 17:00',
+      ),
+      findsWidgets,
+    );
     final tops = [
       for (final element in find.text('Conference').evaluate())
         tester.getTopLeft(find.byWidget(element.widget)).dy,
