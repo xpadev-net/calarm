@@ -175,9 +175,18 @@ void main() {
     expect(find.byKey(alarmPermissionGateKey), findsNothing);
     expect(tester.state(find.byType(WeekCalendarPlaceholder)), same(before));
 
+    // Visible, but not operable until the check confirms readiness.
+    final tools = find.byKey(const ValueKey<String>('home-tools-button'));
+    await tester.tap(tools, warnIfMissed: false);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Settings'), findsNothing);
+
     pending.complete();
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(WeekCalendarPlaceholder)), same(before));
+    await tester.tap(tools);
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
   });
 
   for (final size in [const Size(320, 568), const Size(568, 320)]) {
@@ -404,7 +413,7 @@ void main() {
   );
 
   testWidgets(
-    'an unchanged holiday set is not queued twice while reconciling',
+    'unchanged holiday notifications collapse into one waiting pass',
     (tester) async {
       final database = WakePlanDatabase(NativeDatabase.memory());
       addTearDown(database.close);
@@ -438,14 +447,28 @@ void main() {
       }
       expect(service.calls, 1);
 
-      service.release.complete();
-      await tester.pumpAndSettle();
-      // One pass for the capability check, one for the holiday set.
+      // The capability pass ends and the single waiting holiday pass starts.
+      final capabilityPass = service.release;
+      final holidayPass = service.release = Completer<void>();
+      capabilityPass.complete();
+      await tester.pump();
+      await tester.pump();
       expect(service.calls, 2);
+
+      // Notifications during that pass earn exactly one follow-up.
+      for (var i = 0; i < 3; i++) {
+        holidays.add({holiday});
+        await tester.pump();
+        await tester.pump();
+      }
+      expect(service.calls, 2);
+      holidayPass.complete();
+      await tester.pumpAndSettle();
+      expect(service.calls, 3);
 
       holidays.add(const {});
       await tester.pumpAndSettle();
-      expect(service.calls, 3);
+      expect(service.calls, 4);
     },
   );
 
@@ -670,7 +693,7 @@ class _BlockingReconcileService extends WakePlanService {
     required super.nativeAlarmGateway,
   }) : super(coordinator: WakePlanMutationCoordinator());
 
-  final release = Completer<void>();
+  var release = Completer<void>();
   var calls = 0;
 
   @override

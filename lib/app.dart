@@ -39,7 +39,7 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
   var _lastQueuedCapabilityRevision = 0;
   Set<CalendarDay>? _lastReconciledHolidays;
   // The most recently queued holiday set whose reconciliation has not
-  // finished yet; keeps rebuilds during that run from queueing it again.
+  // started yet; keeps rebuilds from piling up identical waiting passes.
   Set<CalendarDay>? _pendingReconciliationHolidays;
   Future<void> _reconciliationTail = Future<void>.value();
   Timer? _holidayReconciliationRetryTimer;
@@ -124,17 +124,21 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
     }
     _pendingReconciliationHolidays = holidays;
     _holidayReconciliationRetryTimer?.cancel();
-    // Only commit the marker once reconciliation actually succeeds — if it
-    // fails, `_lastReconciledHolidays` stays at its previous value, so an
+    // Only commit the marker once reconciliation actually succeeds — it is
+    // cleared while a pass runs and stays cleared if that pass fails, so an
     // unchanged (but still-not-reconciled) `holidays` set is retried on the
     // next build instead of being silently treated as already handled.
+    // Both markers are cleared at the start of the pass, not the end: a pass
+    // may already have read an older holiday snapshot, so a notification
+    // arriving while it runs must still get one follow-up pass.
     _reconciliationTail = _reconciliationTail.then((_) async {
+      if (identical(_pendingReconciliationHolidays, holidays)) {
+        _pendingReconciliationHolidays = null;
+      }
+      _lastReconciledHolidays = null;
       final succeeded = await _runReconciliation();
       if (_disposed) {
         return;
-      }
-      if (identical(_pendingReconciliationHolidays, holidays)) {
-        _pendingReconciliationHolidays = null;
       }
       if (succeeded) {
         _lastReconciledHolidays = holidays;
@@ -201,6 +205,12 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
     return MaterialApp(
       title: identity.displayName,
       theme: _appTheme,
+      // Wraps the Navigator so open sheets are covered too: nothing may be
+      // saved until the re-check confirms alarms can still be scheduled.
+      builder: (context, child) => AbsorbPointer(
+        absorbing: showHome && health.isRefreshing,
+        child: child,
+      ),
       home: showHome
           ? const CalarmHomePage()
           : AlarmPermissionGate(
