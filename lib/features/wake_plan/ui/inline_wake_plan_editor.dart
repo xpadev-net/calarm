@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/calarm_theme.dart';
+
 class InlineWakePlanRangeChange {
   const InlineWakePlanRangeChange.accepted({
     required DateTime startAt,
@@ -194,6 +196,9 @@ class _InlineWakePlanEditorState extends State<InlineWakePlanEditor>
       key: const ValueKey('inline-wake-plan-editor'),
       color: colorScheme.surfaceContainer,
       elevation: 4,
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(calarmPanelRadius),
+      ),
       child: SafeArea(
         top: false,
         child: Padding(

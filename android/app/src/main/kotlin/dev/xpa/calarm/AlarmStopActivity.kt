@@ -176,6 +176,7 @@ class AlarmStopActivity : Activity() {
     private fun buildCurrentTimeView(): TextView {
         return TextView(this).apply {
             textSize = 72f
+            setTextColor(getColor(R.color.calarm_on_background))
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(24))
@@ -203,7 +204,7 @@ class AlarmStopActivity : Activity() {
             ).apply { topMargin = dp(32) }
             background = GradientDrawable().apply {
                 cornerRadius = trackHeight / 2f
-                setColor(0xFF2E2E2E.toInt())
+                setColor(getColor(R.color.calarm_swipe_track))
             }
             clipToPadding = false
             clipChildren = false
@@ -213,7 +214,7 @@ class AlarmStopActivity : Activity() {
             text = "Swipe to stop alarm"
             textSize = 16f
             gravity = Gravity.CENTER
-            setTextColor(0xFFBDBDBD.toInt())
+            setTextColor(getColor(R.color.calarm_on_background_muted))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -225,10 +226,10 @@ class AlarmStopActivity : Activity() {
             text = "»"
             textSize = 22f
             gravity = Gravity.CENTER
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(getColor(R.color.calarm_on_swipe_handle))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xFF43A047.toInt())
+                setColor(getColor(R.color.calarm_swipe_handle))
             }
             layoutParams = FrameLayout.LayoutParams(handleSize, handleSize).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL

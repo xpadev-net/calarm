@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/bootstrap/app_bootstrap.dart';
+import '../../../core/theme/calarm_panel.dart';
 import '../../../core/time/time.dart';
 import '../../wake_plan/application/wake_plan_service_providers.dart';
 import '../../wake_plan/data/wake_plan_data.dart';
@@ -114,57 +115,47 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
     final colorScheme = Theme.of(context).colorScheme;
     final snapshot = widget.snapshot;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Alarm ringing',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 12),
-            _RingingMetric(
-              label: 'Current time',
-              value: _formatDateTime(widget.now),
-            ),
-            _RingingMetric(
-              label: 'Wake target',
-              value: _formatTime(snapshot.wakePlan.targetTime),
-            ),
-            _RingingMetric(
-              label: 'Alarm',
-              value:
-                  '${snapshot.occurrenceIndex} of ${snapshot.occurrenceCount}',
-            ),
-            _RingingMetric(
-              label: 'Next scheduled',
-              value: snapshot.nextScheduledAt == null
-                  ? 'None'
-                  : _formatDateMinute(snapshot.nextScheduledAt!),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _stopping ? null : _stopCurrentAlarm,
-              icon: _stopping
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.stop),
-              label: const Text('Stop current alarm'),
-            ),
-            if (_errorText != null) ...[
-              const SizedBox(height: 8),
-              Text(_errorText!, style: TextStyle(color: colorScheme.error)),
-            ],
+    return CalarmPanel(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Alarm ringing', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 12),
+          _RingingMetric(
+            label: 'Current time',
+            value: _formatDateTime(widget.now),
+          ),
+          _RingingMetric(
+            label: 'Wake target',
+            value: _formatTime(snapshot.wakePlan.targetTime),
+          ),
+          _RingingMetric(
+            label: 'Alarm',
+            value: '${snapshot.occurrenceIndex} of ${snapshot.occurrenceCount}',
+          ),
+          _RingingMetric(
+            label: 'Next scheduled',
+            value: snapshot.nextScheduledAt == null
+                ? 'None'
+                : _formatDateMinute(snapshot.nextScheduledAt!),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _stopping ? null : _stopCurrentAlarm,
+            icon: _stopping
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.stop),
+            label: const Text('Stop current alarm'),
+          ),
+          if (_errorText != null) ...[
+            const SizedBox(height: 8),
+            Text(_errorText!, style: TextStyle(color: colorScheme.error)),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -260,13 +251,8 @@ class _FeatureTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      title: Text(title),
-      subtitle: Text(subtitle),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-      ),
+    return CalarmPanel(
+      child: ListTile(title: Text(title), subtitle: Text(subtitle)),
     );
   }
 }

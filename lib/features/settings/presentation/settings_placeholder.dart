@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/calarm_panel.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
 import '../application/alarm_health_controller.dart';
 import '../application/wake_plan_defaults_controller.dart';
@@ -82,126 +83,119 @@ class _AlarmHealthPanel extends ConsumerWidget {
     final supportsTestAlarm =
         healthState?.capability.supportsTestAlarm ?? false;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Alarm readiness',
-              style: Theme.of(context).textTheme.titleMedium,
+    return CalarmPanel(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Alarm readiness',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          if (health.isLoading && healthState == null)
+            const _SettingsStatusRow(
+              icon: Icons.hourglass_empty,
+              text: 'Checking alarm permissions...',
+            )
+          else if (health.hasError ||
+              healthState?.capabilityCheckFailed == true)
+            _SettingsStatusRow(
+              icon: Icons.error_outline,
+              text: 'Could not check alarm readiness.',
+              color: colorScheme.error,
+            )
+          else if (warnings.isEmpty)
+            const _SettingsStatusRow(
+              icon: Icons.check_circle_outline,
+              text: 'Alarms are ready to schedule.',
+            )
+          else
+            _InlineWarning(
+              text: warnings.map((warning) => warning.message).join('\n'),
             ),
+          if (testAlarmMessage != null) ...[
             const SizedBox(height: 8),
-            if (health.isLoading && healthState == null)
-              const _SettingsStatusRow(
-                icon: Icons.hourglass_empty,
-                text: 'Checking alarm permissions...',
-              )
-            else if (health.hasError ||
-                healthState?.capabilityCheckFailed == true)
-              _SettingsStatusRow(
-                icon: Icons.error_outline,
-                text: 'Could not check alarm readiness.',
-                color: colorScheme.error,
-              )
-            else if (warnings.isEmpty)
-              const _SettingsStatusRow(
-                icon: Icons.check_circle_outline,
-                text: 'Alarms are ready to schedule.',
-              )
-            else
-              _InlineWarning(
-                text: warnings.map((warning) => warning.message).join('\n'),
+            _InlineWarning(
+              text: testAlarmMessage,
+              isError: healthState?.hasFailedTestAlarm ?? false,
+            ),
+          ],
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: healthState == null || isBusy || !supportsTestAlarm
+                    ? null
+                    : () {
+                        _handleSave(
+                          context,
+                          ref
+                              .read(alarmHealthProvider.notifier)
+                              .scheduleTestAlarm(settings),
+                          failureMessage: 'Could not schedule the test alarm.',
+                        );
+                      },
+                icon: isScheduling
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.alarm_add),
+                label: Text(
+                  isScheduling
+                      ? 'Scheduling test alarm'
+                      : 'Schedule 1-minute test alarm',
+                ),
               ),
-            if (testAlarmMessage != null) ...[
-              const SizedBox(height: 8),
-              _InlineWarning(
-                text: testAlarmMessage,
-                isError: healthState?.hasFailedTestAlarm ?? false,
+              OutlinedButton.icon(
+                onPressed: health.isLoading || isBusy
+                    ? null
+                    : () {
+                        _handleSave(
+                          context,
+                          ref.read(alarmHealthProvider.notifier).refresh(),
+                          failureMessage: 'Could not check alarm readiness.',
+                        );
+                      },
+                icon: isRefreshing
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+                label: Text(isRefreshing ? 'Checking' : 'Check again'),
               ),
-              const SizedBox(height: 8),
-            ],
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  onPressed: healthState == null || isBusy || !supportsTestAlarm
+              if (canRequestPermission)
+                OutlinedButton.icon(
+                  onPressed: isBusy
                       ? null
                       : () {
                           _handleSave(
                             context,
                             ref
                                 .read(alarmHealthProvider.notifier)
-                                .scheduleTestAlarm(settings),
-                            failureMessage:
-                                'Could not schedule the test alarm.',
+                                .requestPermission(),
+                            failureMessage: 'Could not open alarm settings.',
                           );
                         },
-                  icon: isScheduling
+                  icon: isRequestingPermission
                       ? const SizedBox.square(
                           dimension: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.alarm_add),
+                      : const Icon(Icons.settings),
                   label: Text(
-                    isScheduling
-                        ? 'Scheduling test alarm'
-                        : 'Schedule 1-minute test alarm',
+                    isRequestingPermission
+                        ? 'Opening settings'
+                        : 'Open alarm settings',
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: health.isLoading || isBusy
-                      ? null
-                      : () {
-                          _handleSave(
-                            context,
-                            ref.read(alarmHealthProvider.notifier).refresh(),
-                            failureMessage: 'Could not check alarm readiness.',
-                          );
-                        },
-                  icon: isRefreshing
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.refresh),
-                  label: Text(isRefreshing ? 'Checking' : 'Check again'),
-                ),
-                if (canRequestPermission)
-                  OutlinedButton.icon(
-                    onPressed: isBusy
-                        ? null
-                        : () {
-                            _handleSave(
-                              context,
-                              ref
-                                  .read(alarmHealthProvider.notifier)
-                                  .requestPermission(),
-                              failureMessage: 'Could not open alarm settings.',
-                            );
-                          },
-                    icon: isRequestingPermission
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.settings),
-                    label: Text(
-                      isRequestingPermission
-                          ? 'Opening settings'
-                          : 'Open alarm settings',
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -230,85 +224,76 @@ class _SettingsDefaultsPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(wakePlanDefaultsProvider.notifier);
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Settings', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 12),
-            _DurationChoice(
-              label: 'Wake window',
-              value: settings.defaultStartOffset,
-              values: _wakeWindowOptions,
-              onChanged: controller.setWakeWindow,
-            ),
-            const SizedBox(height: 12),
-            _DurationChoice(
-              label: 'Interval',
-              value: settings.defaultInterval,
-              values: _intervalOptions,
-              onChanged: controller.setInterval,
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              key: ValueKey(settings.defaultSoundId),
-              initialValue: settings.defaultSoundId,
-              decoration: const InputDecoration(labelText: 'Sound'),
-              items: const [
-                DropdownMenuItem(
-                  value: defaultWakePlanSoundId,
-                  child: Text('OS default'),
-                ),
-              ],
-              onChanged: (value) {
-                if (value != null) {
-                  _handleSave(context, controller.setSoundId(value));
-                }
-              },
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Vibration'),
-              value: settings.defaultVibrationEnabled,
-              onChanged: (value) {
-                _handleSave(context, controller.setVibrationEnabled(value));
-              },
-            ),
-            const SizedBox(height: 4),
-            SegmentedButton<RepeatType>(
-              segments: const [
-                ButtonSegment(
-                  value: RepeatType.oneTime,
-                  label: Text('No repeat'),
-                  icon: Icon(Icons.event),
-                ),
-                ButtonSegment(
-                  value: RepeatType.weekly,
-                  label: Text('Weekday'),
-                  icon: Icon(Icons.repeat),
-                ),
-              ],
-              selected: {settings.defaultRepeatType},
-              onSelectionChanged: (selection) {
-                _handleSave(
-                  context,
-                  controller.setRepeatType(selection.single),
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            _HolidayRegionMultiSelect(
-              selected: settings.holidayRegions,
-              onSave: controller.setHolidayRegions,
-            ),
-          ],
-        ),
+    return CalarmPanel(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Settings', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 12),
+          _DurationChoice(
+            label: 'Wake window',
+            value: settings.defaultStartOffset,
+            values: _wakeWindowOptions,
+            onChanged: controller.setWakeWindow,
+          ),
+          const SizedBox(height: 12),
+          _DurationChoice(
+            label: 'Interval',
+            value: settings.defaultInterval,
+            values: _intervalOptions,
+            onChanged: controller.setInterval,
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: ValueKey(settings.defaultSoundId),
+            initialValue: settings.defaultSoundId,
+            decoration: const InputDecoration(labelText: 'Sound'),
+            items: const [
+              DropdownMenuItem(
+                value: defaultWakePlanSoundId,
+                child: Text('OS default'),
+              ),
+            ],
+            onChanged: (value) {
+              if (value != null) {
+                _handleSave(context, controller.setSoundId(value));
+              }
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Vibration'),
+            value: settings.defaultVibrationEnabled,
+            onChanged: (value) {
+              _handleSave(context, controller.setVibrationEnabled(value));
+            },
+          ),
+          const SizedBox(height: 4),
+          SegmentedButton<RepeatType>(
+            segments: const [
+              ButtonSegment(
+                value: RepeatType.oneTime,
+                label: Text('No repeat'),
+                icon: Icon(Icons.event),
+              ),
+              ButtonSegment(
+                value: RepeatType.weekly,
+                label: Text('Weekday'),
+                icon: Icon(Icons.repeat),
+              ),
+            ],
+            selected: {settings.defaultRepeatType},
+            onSelectionChanged: (selection) {
+              _handleSave(context, controller.setRepeatType(selection.single));
+            },
+          ),
+          const SizedBox(height: 12),
+          _HolidayRegionMultiSelect(
+            selected: settings.holidayRegions,
+            onSave: controller.setHolidayRegions,
+          ),
+        ],
       ),
     );
   }
@@ -496,13 +481,11 @@ class _SettingsStatusTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: Icon(icon, color: color),
-      title: Text(title),
-      subtitle: Text(subtitle),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+    return CalarmPanel(
+      child: ListTile(
+        leading: Icon(icon, color: color),
+        title: Text(title),
+        subtitle: Text(subtitle),
       ),
     );
   }

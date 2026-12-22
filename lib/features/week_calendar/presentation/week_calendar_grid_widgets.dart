@@ -52,11 +52,10 @@ class _WakePlanBlockCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final targetColor = block.containsTarget
-        ? colorScheme.tertiary
-        : colorScheme.primary;
     final labelColor = colorScheme.onPrimaryContainer;
     final label = weekCalendarWakePlanBlockLabel(block);
+    // The label's first line is the wake target time.
+    final targetTimeEnd = label.indexOf('\n');
 
     return Semantics(
       button: true,
@@ -66,7 +65,7 @@ class _WakePlanBlockCard extends StatelessWidget {
           'week-calendar-wake-plan-block-'
           '${block.wakePlan.id}-${block.day}-${block.laneIndex}',
         ),
-        color: colorScheme.primaryContainer.withValues(alpha: 0.94),
+        color: colorScheme.primaryContainer,
         borderRadius: BorderRadius.circular(8),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -75,14 +74,28 @@ class _WakePlanBlockCard extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(6, 5, 6, 7),
+                // Clears the edge line while leaving short blocks some room.
+                padding: block.containsTarget
+                    ? const EdgeInsets.fromLTRB(6, 4, 6, 8)
+                    : const EdgeInsets.fromLTRB(6, 8, 6, 4),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.topLeft,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 120),
-                    child: Text(
-                      label,
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: label.substring(0, targetTimeEnd),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          TextSpan(text: label.substring(targetTimeEnd)),
+                        ],
+                      ),
                       maxLines: 4,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.labelSmall?.copyWith(
@@ -93,17 +106,55 @@ class _WakePlanBlockCard extends StatelessWidget {
                   ),
                 ),
               ),
-              Align(
-                alignment: block.containsTarget
-                    ? Alignment.bottomCenter
-                    : Alignment.topCenter,
-                child: Container(height: 5, color: targetColor),
+              CustomPaint(
+                painter: _BlockEdgePainter(
+                  color: labelColor,
+                  containsTarget: block.containsTarget,
+                ),
               ),
             ],
           ),
         ),
       ),
     );
+  }
+}
+
+/// Marks the wake target with a knobbed line along the bottom edge. Segments
+/// that continue into the next day get a plain line along the top instead.
+class _BlockEdgePainter extends CustomPainter {
+  const _BlockEdgePainter({required this.color, required this.containsTarget});
+
+  final Color color;
+  final bool containsTarget;
+
+  static const _inset = 6.0;
+  static const _knobRadius = 3.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= _inset * 2) {
+      return;
+    }
+    final y = containsTarget ? size.height - 5 : 4.0;
+    final end = Offset(size.width - _inset, y);
+    canvas.drawLine(
+      Offset(_inset, y),
+      end,
+      Paint()
+        ..color = containsTarget ? color : color.withValues(alpha: 0.4)
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round,
+    );
+    if (containsTarget) {
+      canvas.drawCircle(end, _knobRadius, Paint()..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BlockEdgePainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.containsTarget != containsTarget;
   }
 }
 
@@ -173,7 +224,10 @@ class WeekCalendarDateHeaderCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final dayKindColor = weekCalendarDateHeaderDayKindColor(dayKind);
+    final dayKindColor = weekCalendarDateHeaderDayKindColor(
+      dayKind,
+      colorScheme.brightness,
+    );
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -184,9 +238,9 @@ class WeekCalendarDateHeaderCell extends StatelessWidget {
             fit: BoxFit.scaleDown,
             child: Text(
               weekdayLabel,
-              style: Theme.of(
-                context,
-              ).textTheme.labelMedium?.copyWith(color: dayKindColor),
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: dayKindColor ?? colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
           const SizedBox(height: 2),
@@ -195,7 +249,7 @@ class WeekCalendarDateHeaderCell extends StatelessWidget {
             height: 32,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              shape: BoxShape.circle,
+              borderRadius: BorderRadius.circular(10),
               color: highlighted ? colorScheme.primary : Colors.transparent,
             ),
             child: Text(
@@ -235,7 +289,9 @@ class WeekCalendarTimeAxis extends StatelessWidget {
                   hour == TimeOfDayMinutes.hoursPerDay
                       ? '24:00'
                       : '${hour.toString().padLeft(2, '0')}:00',
-                  style: Theme.of(context).textTheme.labelSmall,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),
@@ -271,7 +327,7 @@ class WeekCalendarTimeGrid extends StatelessWidget {
       painter: _TimeGridPainter(
         lineColor: colorScheme.outlineVariant,
         subIntervalLineColor: colorScheme.outlineVariant.withValues(alpha: 0.4),
-        dayLineColor: colorScheme.outline,
+        dayLineColor: colorScheme.outlineVariant,
         currentTimeColor: colorScheme.error,
         hourHeight: hourHeight,
         visibleDays: week.visibleDays,
@@ -364,6 +420,7 @@ class _TimeGridPainter extends CustomPainter {
       Offset(currentEndX, currentY),
       currentPaint,
     );
+    canvas.drawCircle(Offset(currentStartX + 4, currentY), 4, currentPaint);
   }
 
   @override

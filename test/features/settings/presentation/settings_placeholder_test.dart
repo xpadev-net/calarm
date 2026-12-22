@@ -100,6 +100,8 @@ void main() {
       await database.close();
 
       expect(find.text('Off'), findsOneWidget);
+      await tester.ensureVisible(find.text('Off'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Off'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Japan'));
