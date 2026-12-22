@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/calarm_panel.dart';
 import '../../../core/time/time.dart';
 import '../../week_calendar/week_calendar.dart';
 import '../application/wake_plan_service.dart';
@@ -638,37 +639,31 @@ class _PreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Preview', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            _InfoRow(
-              label: 'Time span',
-              value:
-                  '${_timeLabel(preview.startAt)}-${_timeLabel(preview.targetAt)}',
-            ),
-            _InfoRow(
-              label: 'Interval',
-              value: '${preview.interval.inMinutes} min',
-            ),
-            _InfoRow(
-              label: 'Total',
-              value: '${preview.totalOccurrenceCount} alarms',
-            ),
-            _InfoRow(
-              label: 'Remaining',
-              value: '${preview.remainingOccurrenceCount} alarms',
-            ),
-          ],
-        ),
+    return CalarmPanel(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Preview', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          _InfoRow(
+            label: 'Time span',
+            value:
+                '${_timeLabel(preview.startAt)}-${_timeLabel(preview.targetAt)}',
+          ),
+          _InfoRow(
+            label: 'Interval',
+            value: '${preview.interval.inMinutes} min',
+          ),
+          _InfoRow(
+            label: 'Total',
+            value: '${preview.totalOccurrenceCount} alarms',
+          ),
+          _InfoRow(
+            label: 'Remaining',
+            value: '${preview.remainingOccurrenceCount} alarms',
+          ),
+        ],
       ),
     );
   }

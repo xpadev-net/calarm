@@ -35,10 +35,16 @@ WeekCalendarDateHeaderDayKind weekCalendarDateHeaderDayKind(
   return WeekCalendarDateHeaderDayKind.normal;
 }
 
-Color? weekCalendarDateHeaderDayKindColor(WeekCalendarDateHeaderDayKind kind) {
+Color? weekCalendarDateHeaderDayKindColor(
+  WeekCalendarDateHeaderDayKind kind,
+  Brightness brightness,
+) {
+  final isDark = brightness == Brightness.dark;
   return switch (kind) {
-    WeekCalendarDateHeaderDayKind.saturday => Colors.blue.shade600,
-    WeekCalendarDateHeaderDayKind.sundayOrHoliday => Colors.red.shade600,
+    WeekCalendarDateHeaderDayKind.saturday =>
+      isDark ? const Color(0xFF9CC4EE) : const Color(0xFF2F64A0),
+    WeekCalendarDateHeaderDayKind.sundayOrHoliday =>
+      isDark ? const Color(0xFFF2A6A0) : const Color(0xFFB23B35),
     WeekCalendarDateHeaderDayKind.normal => null,
   };
 }
