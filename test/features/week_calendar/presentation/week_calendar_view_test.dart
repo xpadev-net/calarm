@@ -1513,7 +1513,83 @@ void main() {
     );
   }
 
-  testWidgets('a draft disables paging while leaving pinch zoom available', (
+  for (final visibleDays in const [3, DateTime.daysPerWeek]) {
+    testWidgets('a draft can be paged away from and re-placed by tapping at '
+        '$visibleDays-day width', (tester) async {
+      final taps = <WeekCalendarTapTarget>[];
+      final draft = WeekCalendarDraft(
+        id: 'paged-draft',
+        startAt: DateTime(2026, 7, 6, 9),
+        endAt: DateTime(2026, 7, 6, 11),
+        createdAt: DateTime(2026, 7, 6, 5),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WeekCalendarView(
+              now: DateTime(2026, 7, 6, 7),
+              visibleDays: visibleDays,
+              initialWeek: WeekRange(
+                start: CalendarDay(year: 2026, month: 7, day: 6),
+                visibleDays: visibleDays,
+              ),
+              draft: draft,
+              onDraftChanged: (_) {},
+              onTargetTap: (target, _) => taps.add(target),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final pageView = find.byType(PageView);
+      final pages = tester.widget<PageView>(pageView).controller!;
+      final initialPage = pages.page!;
+      final body = find.byKey(
+        const ValueKey('week-calendar-draft-body-paged-draft-0'),
+      );
+
+      // Touching the draft itself neither re-places it nor pages.
+      await tester.tapAt(tester.getCenter(body));
+      await tester.pumpAndSettle();
+      expect(taps, isEmpty);
+      final drag = await tester.startGesture(tester.getCenter(body));
+      await tester.pump();
+      expect(
+        tester.widget<PageView>(pageView).physics,
+        isA<NeverScrollableScrollPhysics>(),
+      );
+      for (var i = 0; i < 5; i++) {
+        await drag.moveBy(const Offset(-40, 0));
+        await tester.pump();
+      }
+      expect(pages.page, initialPage);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(tester.widget<PageView>(pageView).physics, isNull);
+
+      // Swiping the grid pages; tapping there reports the new day.
+      final viewRect = tester.getRect(find.byType(WeekCalendarView));
+      await tester.flingFrom(
+        Offset(viewRect.right - 40, viewRect.center.dy),
+        const Offset(-250, 0),
+        1200,
+      );
+      await tester.pumpAndSettle();
+      expect(pages.page, greaterThan(initialPage));
+      await tester.tapAt(Offset(viewRect.right - 20, viewRect.center.dy));
+      await tester.pumpAndSettle();
+      expect(taps, hasLength(1));
+      expect(
+        taps.single.day.compareTo(
+          CalendarDay(year: 2026, month: 7, day: 6).addDays(visibleDays - 1),
+        ),
+        greaterThan(0),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a draft leaves both paging and pinch zoom available', (
     tester,
   ) async {
     var hourHeight = 52.0;
@@ -1541,10 +1617,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(
-      tester.widget<PageView>(find.byType(PageView)).physics,
-      isA<NeverScrollableScrollPhysics>(),
-    );
+    expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
     final surface = find.byKey(const ValueKey('week-calendar-pinch-surface'));
     final center = tester.getCenter(surface);
     final first = await tester.createGesture(pointer: 31);

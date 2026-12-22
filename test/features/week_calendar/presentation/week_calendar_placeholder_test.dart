@@ -1284,76 +1284,127 @@ void main() {
     },
   );
 
-  testWidgets('creates only one inline draft and disables mode changes', (
-    tester,
-  ) async {
-    final service = Completer<WakePlanService>();
-    await repository.saveWakePlan(
-      _plan(id: 'seed', targetDay: CalendarDay(year: 2026, month: 7, day: 10)),
-    );
+  testWidgets(
+    're-tapping moves the one inline draft and mode changes stay disabled',
+    (tester) async {
+      final service = Completer<WakePlanService>();
+      await repository.saveWakePlan(
+        _plan(
+          id: 'seed',
+          targetDay: CalendarDay(year: 2026, month: 7, day: 10),
+        ),
+      );
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          weekCalendarRepositoryProvider.overrideWith(
-            (ref) async => repository,
-          ),
-          wakePlanDefaultsRepositoryProvider.overrideWith(
-            (ref) async => repository,
-          ),
-          weekCalendarWakePlanServiceProvider.overrideWith((ref) {
-            return service.future;
-          }),
-          weekCalendarClockProvider.overrideWith(
-            (ref) =>
-                () => DateTime(2026, 7, 8, 5, 30),
-          ),
-        ],
-        child: const MaterialApp(home: Scaffold(body: _WeekCalendarHarness())),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final calendar = tester.widget<WeekCalendarView>(
-      find.byType(WeekCalendarView),
-    );
-    final target = WeekCalendarTapTarget(
-      day: CalendarDay(year: 2026, month: 7, day: 9),
-      time: TimeOfDayMinutes.fromHourMinute(hour: 7, minute: 0),
-    );
-
-    calendar.onTargetTap!(target, WeekRange(start: target.day, visibleDays: 2));
-    await tester.pump();
-    calendar.onTargetTap!(target, WeekRange(start: target.day, visibleDays: 2));
-    await tester.pump();
-
-    expect(
-      find.byKey(const ValueKey('inline-wake-plan-editor')),
-      findsOneWidget,
-    );
-    expect(find.text('Create wake plan'), findsNothing);
-    expect(_calendar(tester).draft?.startAt, DateTime(2026, 7, 9, 7));
-    expect(_calendar(tester).draft?.endAt, DateTime(2026, 7, 9, 8));
-    expect(
-      tester
-          .widget<IconButton>(
-            find.descendant(
-              of: find.byKey(const ValueKey('week-calendar-three-day-button')),
-              matching: find.byType(IconButton),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            weekCalendarRepositoryProvider.overrideWith(
+              (ref) async => repository,
             ),
-          )
-          .onPressed,
-      isNull,
-    );
-    service.complete(
-      WakePlanService(
-        repository: repository,
-        nativeAlarmGateway: FakeNativeAlarmGateway(),
-        coordinator: WakePlanMutationCoordinator(),
-        clock: () => DateTime(2026, 7, 8, 0, 30),
-      ),
-    );
-  });
+            wakePlanDefaultsRepositoryProvider.overrideWith(
+              (ref) async => repository,
+            ),
+            weekCalendarWakePlanServiceProvider.overrideWith((ref) {
+              return service.future;
+            }),
+            weekCalendarClockProvider.overrideWith(
+              (ref) =>
+                  () => DateTime(2026, 7, 8, 5, 30),
+            ),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: _WeekCalendarHarness()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final calendar = tester.widget<WeekCalendarView>(
+        find.byType(WeekCalendarView),
+      );
+      final target = WeekCalendarTapTarget(
+        day: CalendarDay(year: 2026, month: 7, day: 9),
+        time: TimeOfDayMinutes.fromHourMinute(hour: 7, minute: 0),
+      );
+
+      calendar.onTargetTap!(
+        target,
+        WeekRange(start: target.day, visibleDays: 2),
+      );
+      await tester.pump();
+      final firstDraft = _calendar(tester).draft!;
+      expect(firstDraft.startAt, DateTime(2026, 7, 9, 7));
+
+      // Capped to 30 minutes by the end of the visible range...
+      final lastDay = CalendarDay(year: 2026, month: 7, day: 11);
+      _calendar(tester).onTargetTap!(
+        WeekCalendarTapTarget(
+          day: lastDay,
+          time: TimeOfDayMinutes.fromHourMinute(hour: 23, minute: 30),
+        ),
+        WeekRange(start: lastDay, visibleDays: 1),
+      );
+      await tester.pump();
+      expect(_calendar(tester).draft!.id, firstDraft.id);
+      expect(_calendar(tester).draft!.duration, const Duration(minutes: 30));
+
+      // ...but the cap is not carried over to the next slot.
+      _calendar(tester).onTargetTap!(
+        WeekCalendarTapTarget(
+          day: CalendarDay(year: 2026, month: 7, day: 10),
+          time: TimeOfDayMinutes.fromHourMinute(hour: 9, minute: 0),
+        ),
+        WeekRange(start: target.day, visibleDays: 2),
+      );
+      await tester.pump();
+      expect(_calendar(tester).draft!.startAt, DateTime(2026, 7, 10, 9));
+      expect(_calendar(tester).draft!.endAt, DateTime(2026, 7, 10, 10));
+
+      // A duration the user chose is kept when the draft is re-placed.
+      _calendar(tester).onDraftChanged!(
+        _calendar(tester).draft!.resizeEndBy(const Duration(minutes: 30)),
+      );
+      await tester.pump();
+      expect(
+        _calendar(tester).draftDuration,
+        const Duration(hours: 1, minutes: 30),
+      );
+      _calendar(tester).onTargetTap!(
+        target,
+        WeekRange(start: target.day, visibleDays: 2),
+      );
+      await tester.pump();
+
+      expect(
+        find.byKey(const ValueKey('inline-wake-plan-editor')),
+        findsOneWidget,
+      );
+      expect(find.text('Create wake plan'), findsNothing);
+      expect(_calendar(tester).draft?.startAt, DateTime(2026, 7, 9, 7));
+      expect(_calendar(tester).draft?.endAt, DateTime(2026, 7, 9, 8, 30));
+      expect(
+        tester
+            .widget<IconButton>(
+              find.descendant(
+                of: find.byKey(
+                  const ValueKey('week-calendar-three-day-button'),
+                ),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+      service.complete(
+        WakePlanService(
+          repository: repository,
+          nativeAlarmGateway: FakeNativeAlarmGateway(),
+          coordinator: WakePlanMutationCoordinator(),
+          clock: () => DateTime(2026, 7, 8, 0, 30),
+        ),
+      );
+    },
+  );
 
   testWidgets('cancel removes an unsubmitted draft without persistence', (
     tester,

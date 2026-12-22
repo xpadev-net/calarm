@@ -23,6 +23,7 @@ class WeekCalendarWeekPage extends StatefulWidget {
     required this.draftDuration,
     required this.onHourHeightChanged,
     required this.onPinchStateChanged,
+    required this.onDraftManipulationChanged,
     required this.draft,
     required this.onDraftChanged,
     required this.draftInteractionEnabled,
@@ -45,6 +46,7 @@ class WeekCalendarWeekPage extends StatefulWidget {
   final Duration draftDuration;
   final WeekCalendarHourHeightChanged? onHourHeightChanged;
   final ValueChanged<bool> onPinchStateChanged;
+  final ValueChanged<bool> onDraftManipulationChanged;
   final WeekCalendarDraft? draft;
   final WeekCalendarDraftChanged? onDraftChanged;
   final bool draftInteractionEnabled;
@@ -166,6 +168,7 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
       _pinching = true;
       _manipulatingDraftMode = null;
     });
+    widget.onDraftManipulationChanged(false);
     widget.onPinchStateChanged(true);
   }
 
@@ -253,6 +256,7 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
     setState(() {
       _manipulatingDraftMode = mode;
     });
+    widget.onDraftManipulationChanged(mode != null);
   }
 
   @override
@@ -400,6 +404,9 @@ class _WeekCalendarWeekPageState extends State<WeekCalendarWeekPage> {
                         return GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTapDown: (details) {
+                            if (_manipulatingDraft) {
+                              return;
+                            }
                             setState(() {
                               _tapPreviewTarget = targetFromPosition(
                                 details.localPosition,

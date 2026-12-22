@@ -406,7 +406,12 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
                           height: _gridHeight,
                           child: PageView.builder(
                             controller: _dayPageController,
-                            physics: _pinching || widget.draft != null
+                            // Checking the draft too keeps paging from
+                            // staying locked if the draft goes away
+                            // mid-manipulation.
+                            physics:
+                                _pinching ||
+                                    (_manipulatingDraft && widget.draft != null)
                                 ? const NeverScrollableScrollPhysics()
                                 : null,
                             itemBuilder: (context, index) =>
@@ -507,6 +512,9 @@ class _ContinuousDayPagerState extends State<WeekCalendarContinuousDayPager> {
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapDown: (details) {
+            if (_manipulatingDraft) {
+              return;
+            }
             setState(() {
               _tapPreviewDay = day;
               _tapPreviewTarget = targetFromPosition(details.localPosition);

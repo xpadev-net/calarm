@@ -668,10 +668,7 @@ class _DraftBlockState extends State<WeekCalendarDraftBlock> {
                   left: localBodyRect.left,
                   width: localBodyRect.width,
                   height: localBodyRect.height,
-                  child: Listener(
-                    behavior: HitTestBehavior.opaque,
-                    child: body,
-                  ),
+                  child: _DraftTapAbsorber(child: body),
                 ),
                 if (widget.segment.containsStart)
                   _DraftHandleControl(
@@ -708,6 +705,25 @@ class _DraftBlockState extends State<WeekCalendarDraftBlock> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Claims taps that land on the draft itself. The grid behind it treats a tap
+/// as "place the draft here", so without this a plain tap on the draft's body
+/// or handles would relocate it.
+class _DraftTapAbsorber extends StatelessWidget {
+  const _DraftTapAbsorber({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: () {},
+      child: child,
     );
   }
 }
@@ -806,8 +822,7 @@ class _DraftHandleControlState extends State<_DraftHandleControl> {
       left: widget.rect.left,
       width: widget.rect.width,
       height: widget.rect.height,
-      child: Listener(
-        behavior: HitTestBehavior.opaque,
+      child: _DraftTapAbsorber(
         child: Focus(
           focusNode: widget.focusNode,
           canRequestFocus: widget.interactionEnabled,
