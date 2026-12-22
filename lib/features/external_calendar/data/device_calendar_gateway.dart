@@ -63,7 +63,6 @@ class MethodChannelDeviceCalendarGateway implements DeviceCalendarGateway {
           id: row['id']! as String,
           name: row['name']! as String,
           accountName: row['accountName']! as String,
-          isGoogle: row['isGoogle']! as bool,
           isVisible: row['isVisible']! as bool,
           color: _argb(row['color']),
         ),

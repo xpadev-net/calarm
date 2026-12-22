@@ -89,9 +89,16 @@ final class DeviceCalendarBridge {
           )
           return
         }
-        // Drop anything the store cached while it had no access.
-        self?.store.reset()
-        result(self?.permissionStatus() ?? "denied")
+        guard let self else {
+          result("denied")
+          return
+        }
+        // Drop anything the store cached while it had no access. This also
+        // invalidates fetched events, so it must not overlap with a query.
+        self.queryQueue.async {
+          self.store.reset()
+          DispatchQueue.main.async { result(self.permissionStatus()) }
+        }
       }
     }
     if #available(iOS 17.0, *) {
@@ -129,20 +136,10 @@ final class DeviceCalendarBridge {
           "id": calendar.calendarIdentifier,
           "name": calendar.title,
           "accountName": calendar.source?.title ?? "",
-          "isGoogle": isGoogle(calendar.source),
           "color": argb(calendar.cgColor),
           "isVisible": true,
         ]
       }
-  }
-
-  /// EventKit exposes Google accounts only as generic CalDAV sources, so this
-  /// goes by the account name. Accounts the user renamed are not recognized,
-  /// which is why Settings lets the user pick calendars by hand.
-  private func isGoogle(_ source: EKSource?) -> Bool {
-    guard let source, source.sourceType == .calDAV else { return false }
-    let title = source.title.lowercased()
-    return title.contains("gmail") || title.contains("google")
   }
 
   private func fetchEvents(

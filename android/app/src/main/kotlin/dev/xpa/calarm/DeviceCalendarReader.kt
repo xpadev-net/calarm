@@ -14,7 +14,6 @@ internal class DeviceCalendarReader(private val resolver: ContentResolver) {
             Calendars._ID,
             Calendars.CALENDAR_DISPLAY_NAME,
             Calendars.ACCOUNT_NAME,
-            Calendars.ACCOUNT_TYPE,
             Calendars.CALENDAR_COLOR,
             Calendars.VISIBLE,
         )
@@ -28,9 +27,8 @@ internal class DeviceCalendarReader(private val resolver: ContentResolver) {
                     "id" to it.getLong(0).toString(),
                     "name" to it.getString(1).orEmpty(),
                     "accountName" to it.getString(2).orEmpty(),
-                    "isGoogle" to (it.getString(3) == GOOGLE_ACCOUNT_TYPE),
-                    "color" to it.getInt(4),
-                    "isVisible" to (it.getInt(5) != 0),
+                    "color" to it.getInt(3),
+                    "isVisible" to (it.getInt(4) != 0),
                 )
             }
         }
@@ -97,7 +95,6 @@ internal class DeviceCalendarReader(private val resolver: ContentResolver) {
     }
 
     private companion object {
-        const val GOOGLE_ACCOUNT_TYPE = "com.google"
         const val DAY_MILLIS = 86_400_000L
     }
 }

@@ -22,11 +22,7 @@ class _FakeGateway implements DeviceCalendarGateway {
   var events = <ExternalCalendarEvent>[];
   Object? listError;
   Object? fetchError;
-  var calendars = [
-    _calendar('work', isGoogle: true),
-    _calendar('hidden', isGoogle: true, isVisible: false),
-    _calendar('icloud'),
-  ];
+  var calendars = [_calendar('work'), _calendar('hidden', isVisible: false)];
 
   @override
   Future<CalendarPermissionStatus> getPermissionStatus() async => status;
@@ -62,16 +58,11 @@ class _FakeGateway implements DeviceCalendarGateway {
   }
 }
 
-ExternalCalendar _calendar(
-  String id, {
-  bool isGoogle = false,
-  bool isVisible = true,
-}) {
+ExternalCalendar _calendar(String id, {bool isVisible = true}) {
   return ExternalCalendar(
     id: id,
     name: 'Calendar $id',
     accountName: 'account',
-    isGoogle: isGoogle,
     isVisible: isVisible,
     color: 0xFF336699,
   );
@@ -114,7 +105,7 @@ void main() {
     expect(gateway.requestCount, 0);
   });
 
-  test('turning on selects the visible Google calendars', () async {
+  test('turning on selects the visible calendars', () async {
     await container.read(notifier).setEnabled(true);
     final state = container.read(externalCalendarProvider).requireValue;
 
@@ -122,12 +113,9 @@ void main() {
     expect(state.selectedCalendarIds, {'work'});
   });
 
-  test('picks up a Google calendar added later', () async {
+  test('picks up a calendar added later', () async {
     await container.read(notifier).setEnabled(true);
-    gateway.calendars = [
-      ...gateway.calendars,
-      _calendar('new', isGoogle: true),
-    ];
+    gateway.calendars = [...gateway.calendars, _calendar('new')];
     await container.read(notifier).refresh();
 
     final state = container.read(externalCalendarProvider).requireValue;
@@ -148,11 +136,11 @@ void main() {
   test('quick selection changes build on each other', () async {
     await container.read(notifier).setEnabled(true);
     await Future.wait([
-      container.read(notifier).setCalendarSelected('icloud', true),
+      container.read(notifier).setCalendarSelected('hidden', true),
       container.read(notifier).setCalendarSelected('work', false),
     ]);
 
-    expect((await repository.fetch()).selectedCalendarIds, {'icloud'});
+    expect((await repository.fetch()).selectedCalendarIds, {'hidden'});
   });
 
   test('refresh fetches the events again', () async {
@@ -227,8 +215,15 @@ void main() {
     await container.read(notifier).refresh();
 
     final state = container.read(externalCalendarProvider).requireValue;
-    expect(state.loadFailed, isFalse);
+    expect(state.loadFailed, isTrue);
     expect(state.selectedCalendarIds, {'work'});
+
+    gateway.listError = null;
+    await container.read(notifier).refresh();
+    expect(
+      container.read(externalCalendarProvider).requireValue.loadFailed,
+      isFalse,
+    );
   });
 
   testWidgets('can be turned off after a failed start', (tester) async {
@@ -347,10 +342,87 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('external-calendar-switch')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('external-calendar-icloud')));
+    await tester.tap(find.byKey(const ValueKey('external-calendar-hidden')));
     await tester.pumpAndSettle();
 
-    expect((await repository.fetch()).selectedCalendarIds, {'work', 'icloud'});
+    expect((await repository.fetch()).selectedCalendarIds, {'work', 'hidden'});
+  });
+
+  testWidgets('drops a deselected calendar even if reloading fails', (
+    tester,
+  ) async {
+    TimedCalendarEvent event(String calendarId) => TimedCalendarEvent(
+      id: calendarId,
+      calendarId: calendarId,
+      title: 'In $calendarId',
+      color: 0xFF336699,
+      startAt: DateTime(2026, 7, 8, 9),
+      endAt: DateTime(2026, 7, 8, 11),
+    );
+    gateway.events = [event('work'), event('hidden')];
+    await container.read(notifier).setEnabled(true);
+    await container.read(notifier).setCalendarSelected('hidden', true);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Stack(
+            children: [
+              ExternalCalendarEventLayer(
+                range: WeekRange(
+                  start: CalendarDay(year: 2026, month: 7, day: 8),
+                  visibleDays: 1,
+                ),
+                pixelsPerMinute: 0.4,
+                dayWidth: 400,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('In work'), findsOneWidget);
+    expect(find.text('In hidden'), findsOneWidget);
+
+    gateway.fetchError = StateError('provider is down');
+    await container.read(notifier).setCalendarSelected('work', false);
+    await tester.pumpAndSettle();
+    expect(find.text('In work'), findsNothing);
+    expect(find.text('In hidden'), findsOneWidget);
+  });
+
+  testWidgets('tapping all-day events lists every one of them', (tester) async {
+    final day = CalendarDay(year: 2026, month: 7, day: 8);
+    gateway.events = [
+      for (var i = 0; i < 40; i += 1)
+        AllDayCalendarEvent(
+          id: '$i',
+          calendarId: 'work',
+          title: 'Event $i',
+          color: 0xFF336699,
+          startDay: day,
+          endDayExclusive: day.addDays(1),
+        ),
+    ];
+    await container.read(notifier).setEnabled(true);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(body: ExternalCalendarAllDayCell(day: day)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Event 0'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Event 39'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Event 39').hitTestable(), findsOneWidget);
   });
 
   testWidgets('all-day events fit a narrow day with large text', (

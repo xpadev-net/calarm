@@ -8,7 +8,6 @@ class ExternalCalendar {
     required this.id,
     required this.name,
     required this.accountName,
-    required this.isGoogle,
     required this.isVisible,
     required this.color,
   });
@@ -16,7 +15,6 @@ class ExternalCalendar {
   final String id;
   final String name;
   final String accountName;
-  final bool isGoogle;
 
   /// Whether the OS calendar app currently shows this calendar.
   final bool isVisible;
@@ -85,7 +83,7 @@ class ExternalCalendarSettings {
 
   final bool isEnabled;
 
-  /// Null until the user picks calendars, meaning "every Google calendar the
-  /// OS shows" — so a Google account added later is picked up by itself.
+  /// Null until the user picks calendars, meaning "every calendar the OS shows"
+  /// — so an account added later is picked up by itself.
   final Set<String>? selectedCalendarIds;
 }

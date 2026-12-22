@@ -40,7 +40,7 @@ class ExternalCalendarState {
     return settings.selectedCalendarIds ??
         {
           for (final calendar in calendars)
-            if (calendar.isGoogle && calendar.isVisible) calendar.id,
+            if (calendar.isVisible) calendar.id,
         };
   }
 }
@@ -127,13 +127,10 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
         }
         return;
       }
-      final loaded = await _load(current.settings);
-      if (loaded.loadFailed && current.isActive && !current.loadFailed) {
-        // Keep showing what was loaded before.
-        return;
-      }
       // Always a new state object, so loaded events are fetched again too.
-      state = AsyncData(loaded);
+      state = AsyncData(
+        await _load(current.settings, fallback: current.calendars),
+      );
     });
   }
 
@@ -142,11 +139,17 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
       externalCalendarSettingsRepositoryProvider.future,
     );
     await repository.save(settings);
-    state = AsyncData(await _load(settings));
+    state = AsyncData(
+      await _load(settings, fallback: state.value?.calendars ?? const []),
+    );
   }
 
   /// A failure is part of the state: the saved settings stay usable then.
-  Future<ExternalCalendarState> _load(ExternalCalendarSettings settings) async {
+  /// [fallback] are the calendars to keep showing then.
+  Future<ExternalCalendarState> _load(
+    ExternalCalendarSettings settings, {
+    List<ExternalCalendar> fallback = const [],
+  }) async {
     if (!settings.isEnabled) {
       return ExternalCalendarState(settings: settings);
     }
@@ -166,6 +169,7 @@ class ExternalCalendarController extends AsyncNotifier<ExternalCalendarState> {
       return ExternalCalendarState(
         settings: settings,
         permission: permission,
+        calendars: fallback,
         loadFailed: true,
       );
     }
@@ -225,6 +229,11 @@ List<ExternalCalendarEvent> watchExternalCalendarEvents(
   final months = {
     for (final day in range.days) (year: day.year, month: day.month),
   };
+  // While a month reloads, or after that failed, it still has the events of
+  // the previous selection.
+  final calendarIds =
+      ref.watch(externalCalendarProvider).value?.selectedCalendarIds ??
+      const <String>{};
   final seen = <Object>{};
   return [
     for (final month in months)
@@ -232,14 +241,15 @@ List<ExternalCalendarEvent> watchExternalCalendarEvents(
           in ref.watch(externalCalendarMonthEventsProvider(month)).value ??
               const <ExternalCalendarEvent>[])
         // Recurring instances share an id, so the start is part of the key.
-        if (seen.add((
-          event.calendarId,
-          event.id,
-          switch (event) {
-            TimedCalendarEvent(:final startAt) => startAt,
-            AllDayCalendarEvent(:final startDay) => startDay,
-          },
-        )))
+        if (calendarIds.contains(event.calendarId) &&
+            seen.add((
+              event.calendarId,
+              event.id,
+              switch (event) {
+                TimedCalendarEvent(:final startAt) => startAt,
+                AllDayCalendarEvent(:final startDay) => startDay,
+              },
+            )))
           event,
   ];
 }

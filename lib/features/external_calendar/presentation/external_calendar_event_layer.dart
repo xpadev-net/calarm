@@ -104,7 +104,7 @@ class _EventBlock extends StatelessWidget {
 }
 
 /// One day's all-day events: the first title, and how many more there are.
-/// Tapping shows every title.
+/// Tapping lists them all.
 class ExternalCalendarAllDayCell extends ConsumerWidget {
   const ExternalCalendarAllDayCell({super.key, required this.day});
 
@@ -127,7 +127,7 @@ class ExternalCalendarAllDayCell extends ConsumerWidget {
     }
 
     final style = Theme.of(context).textTheme.labelSmall;
-    final titles = events.map((event) => event.displayTitle);
+    final titles = events.map((event) => event.displayTitle).join(', ');
     final date = MaterialLocalizations.of(
       context,
     ).formatMediumDate(DateTime(day.year, day.month, day.day));
@@ -135,11 +135,17 @@ class ExternalCalendarAllDayCell extends ConsumerWidget {
       height: externalCalendarAllDayRowHeight(context),
       child: Semantics(
         container: true,
-        label: 'All day, $date: ${titles.join(', ')}',
-        child: Tooltip(
-          message: titles.join('\n'),
-          excludeFromSemantics: true,
-          triggerMode: TooltipTriggerMode.tap,
+        button: true,
+        label: 'All day, $date: $titles',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => showModalBottomSheet<void>(
+            context: context,
+            showDragHandle: true,
+            isScrollControlled: true,
+            useSafeArea: true,
+            builder: (context) => _AllDayEventList(date: date, events: events),
+          ),
           child: ExcludeSemantics(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(1, 0, 1, 4),
@@ -175,6 +181,33 @@ class ExternalCalendarAllDayCell extends ConsumerWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _AllDayEventList extends StatelessWidget {
+  const _AllDayEventList({required this.date, required this.events});
+
+  final String date;
+  final List<ExternalCalendarEvent> events;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(
+            title: Text(date, style: Theme.of(context).textTheme.titleMedium),
+          ),
+          for (final event in events)
+            ListTile(
+              dense: true,
+              leading: Icon(Icons.circle, size: 14, color: Color(event.color)),
+              title: Text(event.displayTitle),
+            ),
+        ],
       ),
     );
   }

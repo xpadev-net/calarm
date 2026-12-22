@@ -20,7 +20,7 @@ class ExternalCalendarSettingsPanel extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Google Calendar', style: theme.textTheme.titleMedium),
+          Text('Device calendars', style: theme.textTheme.titleMedium),
           SwitchListTile(
             key: const ValueKey('external-calendar-switch'),
             contentPadding: EdgeInsets.zero,
@@ -40,7 +40,7 @@ class ExternalCalendarSettingsPanel extends ConsumerWidget {
               style: TextStyle(color: theme.colorScheme.error),
             ),
             TextButton(
-              onPressed: () => ref.invalidate(externalCalendarProvider),
+              onPressed: () => _run(context, controller.refresh()),
               child: const Text('Try again'),
             ),
           ] else if (state != null)
@@ -103,12 +103,12 @@ class ExternalCalendarSettingsPanel extends ConsumerWidget {
 
     final selectedIds = state.selectedCalendarIds;
     return [
-      if (!state.calendars.any((calendar) => calendar.isGoogle))
+      if (state.calendars.isEmpty)
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 8),
           child: Text(
-            'No Google account was recognized. Add it in the device settings '
-            'with calendar sync turned on, or pick its calendars below.',
+            'No calendars found. Add an account in the device settings with '
+            'calendar sync turned on.',
           ),
         ),
       for (final calendar in state.calendars)

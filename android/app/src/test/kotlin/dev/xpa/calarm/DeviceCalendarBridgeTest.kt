@@ -68,18 +68,18 @@ class DeviceCalendarBridgeTest {
     }
 
     @Test
-    fun `lists calendars and recognizes Google accounts`() {
+    fun `lists calendars of every account`() {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_CALENDAR)
         provider.rows = listOf(
-            listOf(1L, "Work", "me@example.com", "com.google", -1, 1),
-            listOf(2L, "Local", "Phone", "LOCAL", -1, 0),
+            listOf(1L, "Work", "me@example.com", -1, 1),
+            listOf(2L, "Local", "Phone", -1, 0),
         )
 
         val calendars = invoke("listCalendars").value as List<*>
 
         assertEquals(
-            listOf("1" to true, "2" to false),
-            calendars.map { (it as Map<*, *>)["id"] to it["isGoogle"] },
+            listOf("1" to "me@example.com", "2" to "Phone"),
+            calendars.map { (it as Map<*, *>)["id"] to it["accountName"] },
         )
         assertEquals(listOf(true, false), calendars.map { (it as Map<*, *>)["isVisible"] })
     }
