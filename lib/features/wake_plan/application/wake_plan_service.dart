@@ -199,7 +199,7 @@ class WakePlanService {
       now: now,
     );
     if (!canonicalIds.contains(occurrence.id) ||
-        !occurrence.isUserToggleEligibleAt(now)) {
+        !occurrence.isUserToggleEligibleAt(now, timeZoneId: plan.timeZoneId)) {
       return AlarmOccurrenceToggleResult.failure(
         status: AlarmOccurrenceToggleStatus.invalidState,
         occurrence: occurrence,

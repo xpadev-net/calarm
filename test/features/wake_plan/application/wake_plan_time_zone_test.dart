@@ -125,6 +125,35 @@ void main() {
       ]);
     });
 
+    test('can still be turned off after travelling east of its zone', () async {
+      // A New York plan on a Tokyo device, Monday 05:00 in New York.
+      await database.close();
+      database = WakePlanDatabase(NativeDatabase.memory());
+      repository = WakePlanRepository(database);
+      deviceTimeZoneId = _newYork;
+      now = DateTime.utc(2026, 7, 6, 9).toLocal();
+      service = WakePlanService(
+        repository: repository,
+        nativeAlarmGateway: gateway,
+        clock: () => now,
+        deviceTimeZoneId: () async => deviceTimeZoneId,
+        coordinator: WakePlanMutationCoordinator(),
+      );
+      await service.createPlan(_plan());
+      deviceTimeZoneId = _tokyo;
+      final occurrence = (await repository.fetchOccurrencesForPlan(
+        'plan-1',
+      )).first;
+
+      final result = await service.setOccurrenceEnabled(
+        wakePlanId: 'plan-1',
+        occurrenceId: occurrence.id,
+        enabled: false,
+      );
+
+      expect(result.status, AlarmOccurrenceToggleStatus.disabled);
+    });
+
     test('can be dismissed when it rings', () async {
       travel();
       now = DateTime.utc(2026, 7, 5, 22, 5).toLocal();
