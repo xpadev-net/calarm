@@ -233,8 +233,18 @@ class WakePlanService {
       if (firstMissing == null && !continues) {
         continue;
       }
-      final end = lastReserved ?? firstMissing;
-      if (end != null && (earliest == null || end.isBefore(earliest))) {
+      // With every alarm in the window switched off, the dates after it still
+      // have to be registered by opening the app.
+      final end =
+          lastReserved ??
+          firstMissing ??
+          plan.instantOf(
+            DateMinute(
+              day: horizon,
+              time: TimeOfDayMinutes.fromHourMinute(hour: 0, minute: 0),
+            ),
+          );
+      if (earliest == null || end.isBefore(earliest)) {
         earliest = end;
       }
     }
@@ -363,6 +373,27 @@ class WakePlanService {
     required AlarmOccurrence occurrence,
     required DateTime now,
   }) async {
+    if (!occurrence.hasNativeReservation) {
+      // Nothing to cancel, so turning it off is only a matter of saving it.
+      final disabled = occurrence.copyWith(
+        status: AlarmOccurrenceStatus.userDisabled,
+        failureReason: null,
+        updatedAt: now,
+      );
+      final error = await _trySaveAlarmOccurrences([disabled]);
+      return error == null
+          ? AlarmOccurrenceToggleResult.success(
+              status: AlarmOccurrenceToggleStatus.disabled,
+              occurrence: disabled,
+            )
+          : AlarmOccurrenceToggleResult.failure(
+              status: AlarmOccurrenceToggleStatus.recoveryRequired,
+              occurrence: occurrence,
+              databaseState: WakePlanDatabaseState.unknown,
+              persistenceError: error,
+              warning: 'The alarm could not be turned off.',
+            );
+    }
     final pending = occurrence.copyWith(
       status: AlarmOccurrenceStatus.userDisablePending,
       failureReason: null,
@@ -519,7 +550,11 @@ class WakePlanService {
       scheduleResult: scheduleResult,
       updatedAt: now,
     ).single;
-    if (!scheduleResult.isSuccess && completed.platformAlarmId == null) {
+    // An alarm the count limit leaves out stays on and is registered later.
+    final isLeftOut = _isLeftOutByLimit(completed);
+    if (!isLeftOut &&
+        !scheduleResult.isSuccess &&
+        completed.platformAlarmId == null) {
       final retryableDisabled = occurrence.copyWith(
         reservationGeneration: pending.reservationGeneration,
         updatedAt: now,
@@ -546,9 +581,10 @@ class WakePlanService {
       completed,
     ]);
     if (completionPersistenceError == null) {
-      if (scheduleResult.isSuccess &&
-          completed.status == AlarmOccurrenceStatus.scheduled &&
-          completed.hasNativeReservation) {
+      if (isLeftOut ||
+          scheduleResult.isSuccess &&
+              completed.status == AlarmOccurrenceStatus.scheduled &&
+              completed.hasNativeReservation) {
         return AlarmOccurrenceToggleResult.success(
           status: AlarmOccurrenceToggleStatus.enabled,
           occurrence: completed,

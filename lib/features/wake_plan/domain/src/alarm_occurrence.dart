@@ -103,7 +103,11 @@ class AlarmOccurrence {
       return false;
     }
     return isUserDisabled ||
-        status == AlarmOccurrenceStatus.scheduled && hasNativeReservation;
+        status == AlarmOccurrenceStatus.scheduled && hasNativeReservation ||
+        // Left out by the alarm count limit: still on, and registered later.
+        status == AlarmOccurrenceStatus.failed &&
+            failureReason == 'osConstraint' &&
+            !hasNativeReservation;
   }
 
   AlarmOccurrence copyWith({

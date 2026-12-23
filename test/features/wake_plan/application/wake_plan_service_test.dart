@@ -173,6 +173,88 @@ void main() {
       expect(gateway.coverageNotices.last, end.subtract(lead));
     });
 
+    test('keeps an alarm turned back on at the limit for later', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      final plan = buildPlan(repeatRule: RepeatRule.weekly({Weekday.monday}));
+      store.wakePlans = [plan];
+      final subject = iosService(store, gateway);
+      final farId = (await subject.createPlan(plan)).occurrences.last.id;
+      await subject.setOccurrenceEnabled(
+        wakePlanId: plan.id,
+        occurrenceId: farId,
+        enabled: false,
+      );
+      gateway.alarmLimit = gateway.inventoryRows.length;
+
+      final result = await subject.setOccurrenceEnabled(
+        wakePlanId: plan.id,
+        occurrenceId: farId,
+        enabled: true,
+      );
+
+      expect(result.status, AlarmOccurrenceToggleStatus.enabled);
+      expect(result.warning, isNull);
+      expect(result.occurrence!.isUserDisabled, isFalse);
+      expect(
+        gateway.coverageNotices.last,
+        DateTime(2026, 7, 27, 6, 55).subtract(lead),
+      );
+
+      gateway.alarmLimit = null;
+      await subject.reconcileSchedules();
+
+      expect(
+        gateway.inventoryRows.map((row) => row.occurrenceId),
+        contains(farId),
+      );
+    });
+
+    test('lets a left out alarm be switched off', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway()..alarmLimit = 6;
+      final plan = buildPlan(repeatRule: RepeatRule.weekly({Weekday.monday}));
+      store.wakePlans = [plan];
+      final subject = iosService(store, gateway);
+      final leftOut = (await subject.createPlan(plan)).occurrences.last;
+      expect(leftOut.isUserToggleEligibleAt(now), isTrue);
+
+      final result = await subject.setOccurrenceEnabled(
+        wakePlanId: plan.id,
+        occurrenceId: leftOut.id,
+        enabled: false,
+      );
+      gateway.alarmLimit = null;
+      await subject.reconcileSchedules();
+
+      expect(result.status, AlarmOccurrenceToggleStatus.disabled);
+      expect(gateway.cancelledOccurrences, isEmpty);
+      expect(gateway.inventoryRows, hasLength(15));
+      expect(
+        gateway.inventoryRows.map((row) => row.occurrenceId),
+        isNot(contains(leftOut.id)),
+      );
+    });
+
+    test('notifies before a fully switched off window ends', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      final plan = buildPlan(repeatRule: RepeatRule.weekly({Weekday.monday}));
+      store.wakePlans = [plan];
+      final subject = iosService(store, gateway);
+
+      for (final occurrence in (await subject.createPlan(plan)).occurrences) {
+        await subject.setOccurrenceEnabled(
+          wakePlanId: plan.id,
+          occurrenceId: occurrence.id,
+          enabled: false,
+        );
+      }
+
+      expect(gateway.inventoryRows, isEmpty);
+      expect(gateway.coverageNotices.last, DateTime(2026, 8, 3).subtract(lead));
+    });
+
     test('shows no notice when every alarm is reserved', () async {
       final store = _LoggingWakePlanServiceStore();
       final gateway = FakeNativeAlarmGateway();
