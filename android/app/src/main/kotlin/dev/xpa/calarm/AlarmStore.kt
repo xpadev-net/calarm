@@ -99,12 +99,16 @@ class AlarmStore(context: Context) {
             ) {
                 return@run false
             }
-            put(
+            val persisted = put(
                 request.copy(
                     state = AlarmState.RINGING,
                     ringingSinceMillis = System.currentTimeMillis(),
                 ),
             )
+            // Ring even so: a failed commit still changes the row for this process. After a
+            // restart the row reads as due again, within the catch-up window.
+            if (!persisted) Log.e(TAG, "Failed to persist a ringing alarm: $platformAlarmId")
+            true
         }
     }
 
