@@ -33,9 +33,12 @@ extension AlarmKitBridge {
   func saveReservationAuthorities(
     _ authorities: [String: ReservationAuthorityRecord]
   ) throws {
+    // The test alarm reuses one identity at generation 0 forever, so it has no
+    // generation history to protect. Recording it on some paths but not others
+    // left the ledger contradicting the replacement journal.
     let ledger = ReservationAuthorityLedger(
       version: nativeAlarmReservationAuthorityVersion,
-      reservations: authorities
+      reservations: authorities.filter { !isNativeSmokeTestAuthority($0.value) }
     )
     UserDefaults.standard.set(
       try JSONEncoder().encode(ledger),
@@ -293,6 +296,12 @@ struct ReservationAuthorityRecord: Codable, Equatable {
     self.vibrationEnabled = vibrationEnabled
     self.state = state
   }
+}
+
+private func isNativeSmokeTestAuthority(_ record: ReservationAuthorityRecord) -> Bool {
+  record.reservationId == nativeSmokeTestReservationId
+    && record.occurrenceId == nativeSmokeTestReservationId
+    && record.wakePlanId == "test"
 }
 
 private struct ReservationAuthorityLedger: Codable {
