@@ -327,6 +327,75 @@ void main() {
   });
 
   group('WakePlanService edited identities', () {
+    test(
+      'duplicate reservation ids block only the plan that holds them',
+      () async {
+        AlarmOccurrence row(String id) => buildOccurrence(
+          id: id,
+          reservationId: 'shared',
+          platformAlarmId: null,
+        );
+        final healthy = buildPlan(
+          id: 'plan-2',
+          repeatRule: RepeatRule.oneTime(tuesday),
+        );
+        final store = _LoggingWakePlanServiceStore()
+          ..wakePlans = [buildPlan(), healthy]
+          ..corruptOccurrenceWakePlanIds = Set.unmodifiable(<String>{})
+          ..storedOccurrences = [
+            row('plan-1:20640:415'),
+            row('plan-1:20640:420'),
+          ];
+        final gateway = FakeNativeAlarmGateway();
+
+        await service(store: store, gateway: gateway).reconcileSchedules();
+
+        expect(gateway.scheduledRequests.map((r) => r.wakePlanId).toSet(), {
+          'plan-2',
+        });
+      },
+    );
+
+    test('a ringing occurrence moved to another day is kept', () async {
+      final plan = buildPlan(repeatRule: RepeatRule.weekly({Weekday.monday}));
+      final ringing = buildOccurrence(
+        id: 'plan-1:20641:410',
+        day: tuesday,
+        time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 50),
+        status: AlarmOccurrenceStatus.ringing,
+        platformAlarmId: 'native-moved',
+        firedAt: DateTime(2026, 7, 7, 6, 50),
+      );
+      final exception = WakePlanOccurrenceException(
+        wakePlanId: plan.id,
+        originalDay: monday,
+        type: WakePlanOccurrenceExceptionType.moved,
+        movedToDay: tuesday,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final store = _LoggingWakePlanServiceStore()
+        ..wakePlans = [plan]
+        ..storedOccurrences = [ringing]
+        ..exceptionsById[exception.id] = exception;
+      final gateway = FakeNativeAlarmGateway()
+        ..inventoryRows.add(
+          inventoryRow(ringing, platformAlarmId: 'native-moved'),
+        );
+
+      await service(
+        store: store,
+        gateway: gateway,
+        clockNow: DateTime(2026, 7, 7, 6, 52),
+      ).reconcileSchedules();
+
+      expect(gateway.cancelledOccurrences, isEmpty);
+      expect(
+        store.storedOccurrences.singleWhere((o) => o.id == ringing.id).status,
+        AlarmOccurrenceStatus.ringing,
+      );
+    });
+
     test('widening the window after shifting the time keeps alarms', () async {
       final database = WakePlanDatabase(NativeDatabase.memory());
       addTearDown(database.close);
