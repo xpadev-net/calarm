@@ -188,6 +188,17 @@ class $WakePlanRowsTable extends WakePlanRows
     type: DriftSqlType.dateTime,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _timeZoneIdMeta = const VerificationMeta(
+    'timeZoneId',
+  );
+  @override
+  late final GeneratedColumn<String> timeZoneId = GeneratedColumn<String>(
+    'time_zone_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -206,6 +217,7 @@ class $WakePlanRowsTable extends WakePlanRows
     vibrationEnabled,
     createdAt,
     updatedAt,
+    timeZoneId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -360,6 +372,15 @@ class $WakePlanRowsTable extends WakePlanRows
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('time_zone_id')) {
+      context.handle(
+        _timeZoneIdMeta,
+        timeZoneId.isAcceptableOrUnknown(
+          data['time_zone_id']!,
+          _timeZoneIdMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -433,6 +454,10 @@ class $WakePlanRowsTable extends WakePlanRows
         DriftSqlType.dateTime,
         data['${effectivePrefix}updated_at'],
       )!,
+      timeZoneId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}time_zone_id'],
+      ),
     );
   }
 
@@ -459,6 +484,7 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
   final bool vibrationEnabled;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final String? timeZoneId;
   const WakePlanRow({
     required this.id,
     required this.title,
@@ -476,6 +502,7 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
     required this.vibrationEnabled,
     required this.createdAt,
     required this.updatedAt,
+    this.timeZoneId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -502,6 +529,9 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
     map['vibration_enabled'] = Variable<bool>(vibrationEnabled);
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
+    if (!nullToAbsent || timeZoneId != null) {
+      map['time_zone_id'] = Variable<String>(timeZoneId);
+    }
     return map;
   }
 
@@ -529,6 +559,9 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
       vibrationEnabled: Value(vibrationEnabled),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
+      timeZoneId: timeZoneId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(timeZoneId),
     );
   }
 
@@ -554,6 +587,7 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
       vibrationEnabled: serializer.fromJson<bool>(json['vibrationEnabled']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      timeZoneId: serializer.fromJson<String?>(json['timeZoneId']),
     );
   }
   @override
@@ -576,6 +610,7 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
       'vibrationEnabled': serializer.toJson<bool>(vibrationEnabled),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'timeZoneId': serializer.toJson<String?>(timeZoneId),
     };
   }
 
@@ -596,6 +631,7 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
     bool? vibrationEnabled,
     DateTime? createdAt,
     DateTime? updatedAt,
+    Value<String?> timeZoneId = const Value.absent(),
   }) => WakePlanRow(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -617,6 +653,7 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
     vibrationEnabled: vibrationEnabled ?? this.vibrationEnabled,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
+    timeZoneId: timeZoneId.present ? timeZoneId.value : this.timeZoneId,
   );
   WakePlanRow copyWithCompanion(WakePlanRowsCompanion data) {
     return WakePlanRow(
@@ -654,6 +691,9 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
           : this.vibrationEnabled,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      timeZoneId: data.timeZoneId.present
+          ? data.timeZoneId.value
+          : this.timeZoneId,
     );
   }
 
@@ -675,7 +715,8 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
           ..write('soundId: $soundId, ')
           ..write('vibrationEnabled: $vibrationEnabled, ')
           ..write('createdAt: $createdAt, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('timeZoneId: $timeZoneId')
           ..write(')'))
         .toString();
   }
@@ -698,6 +739,7 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
     vibrationEnabled,
     createdAt,
     updatedAt,
+    timeZoneId,
   );
   @override
   bool operator ==(Object other) =>
@@ -718,7 +760,8 @@ class WakePlanRow extends DataClass implements Insertable<WakePlanRow> {
           other.soundId == this.soundId &&
           other.vibrationEnabled == this.vibrationEnabled &&
           other.createdAt == this.createdAt &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.timeZoneId == this.timeZoneId);
 }
 
 class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
@@ -738,6 +781,7 @@ class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
   final Value<bool> vibrationEnabled;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
+  final Value<String?> timeZoneId;
   final Value<int> rowid;
   const WakePlanRowsCompanion({
     this.id = const Value.absent(),
@@ -756,6 +800,7 @@ class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
     this.vibrationEnabled = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.timeZoneId = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   WakePlanRowsCompanion.insert({
@@ -775,6 +820,7 @@ class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
     required bool vibrationEnabled,
     required DateTime createdAt,
     required DateTime updatedAt,
+    this.timeZoneId = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        title = Value(title),
@@ -805,6 +851,7 @@ class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
     Expression<bool>? vibrationEnabled,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
+    Expression<String>? timeZoneId,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -825,6 +872,7 @@ class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
       if (vibrationEnabled != null) 'vibration_enabled': vibrationEnabled,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (timeZoneId != null) 'time_zone_id': timeZoneId,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -846,6 +894,7 @@ class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
     Value<bool>? vibrationEnabled,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
+    Value<String?>? timeZoneId,
     Value<int>? rowid,
   }) {
     return WakePlanRowsCompanion(
@@ -865,6 +914,7 @@ class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
       vibrationEnabled: vibrationEnabled ?? this.vibrationEnabled,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      timeZoneId: timeZoneId ?? this.timeZoneId,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -920,6 +970,9 @@ class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
+    if (timeZoneId.present) {
+      map['time_zone_id'] = Variable<String>(timeZoneId.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -945,6 +998,7 @@ class WakePlanRowsCompanion extends UpdateCompanion<WakePlanRow> {
           ..write('vibrationEnabled: $vibrationEnabled, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('timeZoneId: $timeZoneId, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3975,6 +4029,7 @@ typedef $$WakePlanRowsTableCreateCompanionBuilder =
       required bool vibrationEnabled,
       required DateTime createdAt,
       required DateTime updatedAt,
+      Value<String?> timeZoneId,
       Value<int> rowid,
     });
 typedef $$WakePlanRowsTableUpdateCompanionBuilder =
@@ -3995,6 +4050,7 @@ typedef $$WakePlanRowsTableUpdateCompanionBuilder =
       Value<bool> vibrationEnabled,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
+      Value<String?> timeZoneId,
       Value<int> rowid,
     });
 
@@ -4148,6 +4204,11 @@ class $$WakePlanRowsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get timeZoneId => $composableBuilder(
+    column: $table.timeZoneId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   Expression<bool> alarmOccurrenceRowsRefs(
     Expression<bool> Function($$AlarmOccurrenceRowsTableFilterComposer f) f,
   ) {
@@ -4291,6 +4352,11 @@ class $$WakePlanRowsTableOrderingComposer
     column: $table.updatedAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get timeZoneId => $composableBuilder(
+    column: $table.timeZoneId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$WakePlanRowsTableAnnotationComposer
@@ -4367,6 +4433,11 @@ class $$WakePlanRowsTableAnnotationComposer
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get timeZoneId => $composableBuilder(
+    column: $table.timeZoneId,
+    builder: (column) => column,
+  );
 
   Expression<T> alarmOccurrenceRowsRefs<T extends Object>(
     Expression<T> Function($$AlarmOccurrenceRowsTableAnnotationComposer a) f,
@@ -4473,6 +4544,7 @@ class $$WakePlanRowsTableTableManager
                 Value<bool> vibrationEnabled = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
+                Value<String?> timeZoneId = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => WakePlanRowsCompanion(
                 id: id,
@@ -4491,6 +4563,7 @@ class $$WakePlanRowsTableTableManager
                 vibrationEnabled: vibrationEnabled,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
+                timeZoneId: timeZoneId,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -4511,6 +4584,7 @@ class $$WakePlanRowsTableTableManager
                 required bool vibrationEnabled,
                 required DateTime createdAt,
                 required DateTime updatedAt,
+                Value<String?> timeZoneId = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => WakePlanRowsCompanion.insert(
                 id: id,
@@ -4529,6 +4603,7 @@ class $$WakePlanRowsTableTableManager
                 vibrationEnabled: vibrationEnabled,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
+                timeZoneId: timeZoneId,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

@@ -6,6 +6,7 @@ import '../../../core/platform/native_alarm_gateway.dart';
 import '../../../core/time/time.dart';
 import '../../week_calendar/week_calendar.dart';
 import '../application/wake_plan_service.dart';
+import '../application/occurrence_planner.dart';
 import '../domain/wake_plan_domain.dart';
 import 'create_wake_plan_sheet.dart';
 
@@ -117,7 +118,12 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
         _updatingExceptionIds.isNotEmpty;
     final toggleableOccurrences =
         _occurrences
-            .where((occurrence) => occurrence.isUserToggleEligibleAt(liveNow))
+            .where(
+              (occurrence) => occurrence.isUserToggleEligibleAt(
+                liveNow,
+                timeZoneId: plan.timeZoneId,
+              ),
+            )
             .toList(growable: false)
           ..sort(
             (left, right) => left.scheduledAt.compareTo(right.scheduledAt),
@@ -378,10 +384,13 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
     final now = widget.clock();
     DateTime? nextBoundary;
     for (final occurrence in _occurrences) {
-      if (!occurrence.isUserToggleEligibleAt(now)) {
+      if (!occurrence.isUserToggleEligibleAt(
+        now,
+        timeZoneId: _wakePlan.timeZoneId,
+      )) {
         continue;
       }
-      final boundary = occurrence.scheduledAt.toDateTime();
+      final boundary = _wakePlan.instantOf(occurrence.scheduledAt);
       if (nextBoundary == null || boundary.isBefore(nextBoundary)) {
         nextBoundary = boundary;
       }
@@ -681,13 +690,17 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
 String? wakePlanResultNextFireLabel({
   required WakePlanSchedulingResult result,
   required DateTime now,
+  String? timeZoneId,
 }) {
   final futureOccurrences =
       result.occurrences
           .where(
             (occurrence) =>
                 occurrence.status == AlarmOccurrenceStatus.scheduled &&
-                !occurrence.scheduledAt.toDateTime().isBefore(now),
+                !instantInZone(
+                  occurrence.scheduledAt,
+                  timeZoneId,
+                ).isBefore(now),
           )
           .toList()
         ..sort((left, right) => left.scheduledAt.compareTo(right.scheduledAt));
@@ -702,7 +715,7 @@ String? wakePlanNextFireLabel({
   required DateTime now,
   Iterable<WakePlanOccurrenceException> exceptions = const [],
 }) {
-  final today = CalendarDay.fromDateTime(now);
+  final today = plan.wallClockAt(now).day;
   if (plan.repeatRule.type == RepeatType.oneTime) {
     final oneTimeDate = plan.repeatRule.oneTimeDate;
     if (oneTimeDate == null || oneTimeDate.compareTo(today) < 0) {
@@ -750,23 +763,17 @@ DateTime? _earliestAlarmAtOrAfter(
   DateTime now, {
   TimeOfDayMinutes? overrideTargetTime,
 }) {
-  final targetAt = overrideTargetTime == null
-      ? plan.targetAt(day)
-      : day.at(overrideTargetTime);
-  final startAt = targetStartAt(
-    targetAt: targetAt,
-    startOffset: plan.startOffset,
+  final instance = const OccurrencePlanner().wakeInstanceFor(
+    plan,
+    day,
+    overrideTargetTime: overrideTargetTime,
   );
-  for (
-    var alarmAt = startAt;
-    alarmAt.isBefore(targetAt);
-    alarmAt = alarmAt.add(plan.interval)
-  ) {
-    if (!alarmAt.isBefore(now)) {
-      return alarmAt;
+  for (final occurrence in instance.occurrences) {
+    if (!plan.instantOf(occurrence.scheduledAt).isBefore(now)) {
+      return occurrence.scheduledAt.toDateTime();
     }
   }
-  return targetAt.isBefore(now) ? null : targetAt;
+  return null;
 }
 
 String _repeatLabel(RepeatRule repeatRule) {

@@ -148,7 +148,19 @@ class WakePlanRepository {
       query.where((row) => row.status.isNotValue(WakePlanStatus.deleted.name));
     }
     if (!includeExpiredOneTimeHistory) {
-      query.where((row) => _notExpiredOneTimeExpression(row, now));
+      // Only keeps old history out of the read; the exact check below needs
+      // each plan's zone. Two days cover the difference between any two zones.
+      final cutoffDay =
+          CalendarDay.fromDateTime(
+            now.subtract(oneTimeHistoryRetention),
+          ).daysSinceUnixEpoch -
+          2;
+      query.where(
+        (row) =>
+            (row.repeatType.equals(RepeatType.oneTime.name) &
+                    row.oneTimeDateDays.isSmallerThanValue(cutoffDay))
+                .not(),
+      );
     }
     query.orderBy([(row) => OrderingTerm.asc(row.targetTimeMinutes)]);
     final rows = await query.get();
@@ -741,27 +753,6 @@ class WakePlanRepository {
     return await fetchAppSettings() ?? AppSettings.initial();
   }
 
-  Expression<bool> _notExpiredOneTimeExpression(
-    $WakePlanRowsTable row,
-    DateTime now,
-  ) {
-    final retentionThreshold = now.subtract(oneTimeHistoryRetention);
-    final thresholdDay = CalendarDay.fromDateTime(
-      retentionThreshold,
-    ).daysSinceUnixEpoch;
-    final thresholdTime = TimeOfDayMinutes.fromDateTime(
-      retentionThreshold,
-    ).minutesSinceMidnight;
-
-    final expiredOneTime =
-        row.repeatType.equals(RepeatType.oneTime.name) &
-        (row.oneTimeDateDays.isSmallerThanValue(thresholdDay) |
-            (row.oneTimeDateDays.equals(thresholdDay) &
-                row.targetTimeMinutes.isSmallerOrEqualValue(thresholdTime)));
-
-    return expiredOneTime.not();
-  }
-
   bool _isExpiredOneTimePlan({required WakePlan plan, required DateTime now}) {
     if (plan.repeatRule.type != RepeatType.oneTime) {
       return false;
@@ -771,7 +762,7 @@ class WakePlanRepository {
       return false;
     }
 
-    final finalAlarmAt = plan.targetAt(oneTimeDate);
+    final finalAlarmAt = plan.targetInstant(oneTimeDate);
     return !now.isBefore(finalAlarmAt.add(oneTimeHistoryRetention));
   }
 
@@ -810,6 +801,7 @@ class WakePlanRepository {
       vibrationEnabled: plan.vibrationEnabled,
       createdAt: plan.createdAt,
       updatedAt: plan.updatedAt,
+      timeZoneId: Value(plan.timeZoneId),
     );
   }
 
@@ -830,6 +822,7 @@ class WakePlanRepository {
       vibrationEnabled: row.vibrationEnabled,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      timeZoneId: row.timeZoneId,
     );
   }
 

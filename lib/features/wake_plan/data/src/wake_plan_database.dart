@@ -20,6 +20,7 @@ class WakePlanRows extends Table {
   BoolColumn get vibrationEnabled => boolean()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
+  TextColumn get timeZoneId => text().nullable()();
 
   @override
   Set<Column<Object>> get primaryKey => {id};
@@ -132,7 +133,7 @@ class WakePlanDatabase extends _$WakePlanDatabase {
   WakePlanDatabase(super.executor);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration {
@@ -294,6 +295,19 @@ class WakePlanDatabase extends _$WakePlanDatabase {
           );
           if (!hasSettingsTable) {
             await migrator.createTable(externalCalendarSettingsRows);
+          }
+        }
+        if (from < 7) {
+          // Empty when the table itself is absent.
+          final existingColumns = await customSelect(
+            'PRAGMA table_info(wake_plan_rows)',
+          ).get();
+          final existingColumnNames = existingColumns
+              .map((row) => row.read<String>('name'))
+              .toSet();
+          if (existingColumnNames.isNotEmpty &&
+              !existingColumnNames.contains('time_zone_id')) {
+            await migrator.addColumn(wakePlanRows, wakePlanRows.timeZoneId);
           }
         }
       },

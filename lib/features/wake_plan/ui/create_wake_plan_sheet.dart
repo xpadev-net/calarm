@@ -63,7 +63,11 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
     if (_repeatOption != _RepeatOption.oneTime) {
       return true;
     }
-    return _targetAt.isAfter(_currentNow);
+    final target = DateMinute(day: _targetDay, time: _targetTime);
+    return instantInZone(
+      target,
+      widget.existingWakePlan?.timeZoneId,
+    ).isAfter(_currentNow);
   }
 
   bool get _draftLocked =>

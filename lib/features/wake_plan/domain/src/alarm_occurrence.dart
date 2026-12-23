@@ -97,8 +97,9 @@ class AlarmOccurrence {
 
   bool get isUserDisabled => status == AlarmOccurrenceStatus.userDisabled;
 
-  bool isUserToggleEligibleAt(DateTime now) {
-    if (!scheduledAt.toDateTime().isAfter(now)) {
+  /// [timeZoneId] is the owning plan's zone.
+  bool isUserToggleEligibleAt(DateTime now, {String? timeZoneId}) {
+    if (!instantInZone(scheduledAt, timeZoneId).isAfter(now)) {
       return false;
     }
     return isUserDisabled ||

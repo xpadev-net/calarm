@@ -608,7 +608,12 @@ class _WeekCalendarPlaceholderState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            _detailResultMessage(result: result, now: now, action: action),
+            _detailResultMessage(
+              result: result,
+              now: now,
+              action: action,
+              timeZoneId: target.wakePlan.timeZoneId,
+            ),
           ),
         ),
       );
@@ -678,6 +683,7 @@ String _detailResultMessage({
   required WakePlanSchedulingResult result,
   required DateTime now,
   required _WakePlanDetailAction action,
+  required String? timeZoneId,
 }) {
   if (!result.isSuccess) {
     return result.warning?.message ??
@@ -700,7 +706,11 @@ String _detailResultMessage({
   if (action == _WakePlanDetailAction.deleteThisAndFollowing) {
     return 'Future occurrences deleted.';
   }
-  final nextFire = wakePlanResultNextFireLabel(result: result, now: now);
+  final nextFire = wakePlanResultNextFireLabel(
+    result: result,
+    now: now,
+    timeZoneId: timeZoneId,
+  );
   if (nextFire == null) {
     return 'Wake plan updated.';
   }
