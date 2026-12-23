@@ -8608,6 +8608,9 @@ void main() {
 }
 
 class _LoggingWakePlanServiceStore implements WakePlanServiceStore {
+  @override
+  Future<T> transaction<T>(Future<T> Function() action) => action();
+
   _LoggingWakePlanServiceStore({this.currentPlan});
 
   final operations = <String>[];

@@ -154,6 +154,38 @@ void main() {
       );
     });
 
+    test('keeps the old zone when the new one cannot be saved', () async {
+      final skipped = planTarget.day.addDays(7);
+      await service.skipOccurrence(wakePlan: plan(), day: skipped);
+      gateway.scheduledRequests.clear();
+      // Fails after the plan is written and the old exception removed.
+      await database.customStatement(
+        'CREATE TRIGGER fail_exception '
+        'BEFORE INSERT ON wake_plan_occurrence_exception_rows '
+        "BEGIN SELECT RAISE(ABORT, 'failure'); END",
+      );
+
+      await expectLater(
+        service.editPlan(
+          plan(repeatRule: RepeatRule.weekly({Weekday.monday})).copyWith(
+            targetTime: TimeOfDayMinutes.fromHourMinute(hour: 22, minute: 0),
+            timeZoneId: deviceTimeZoneRequest,
+          ),
+        ),
+        throwsA(anything),
+      );
+
+      expect((await repository.fetchWakePlan('plan-1'))!.timeZoneId, _planZone);
+      expect(
+        (await repository.fetchExceptionsForPlan('plan-1')).single.originalDay,
+        skipped,
+      );
+      expect(
+        gateway.scheduledRequests.map((request) => request.targetAt).toSet(),
+        {deviceTarget},
+      );
+    });
+
     test('keeps its instants when saved in its own zone', () async {
       await service.editPlan(plan().copyWith(soundId: 'other'));
 

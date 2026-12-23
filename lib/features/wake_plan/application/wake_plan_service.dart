@@ -1919,7 +1919,6 @@ class WakePlanService {
           ? await _newPlanTimeZoneId() ?? deviceTimeZoneRequest
           : plan.timeZoneId ?? previousPlan?.timeZoneId,
     );
-    await _store.saveWakePlan(pendingPlan);
     // Set when the series is about to be read in another zone than before.
     final rezonedFrom =
         previousPlan != null &&
@@ -1927,14 +1926,42 @@ class WakePlanService {
             pendingPlan.timeZoneId != previousPlan.timeZoneId
         ? previousPlan
         : null;
-    final rezonedExceptions = rezonedFrom == null
-        ? null
-        : await _moveExceptionsToDeviceTime(rezonedFrom, now);
+    ({
+      List<WakePlanOccurrenceException> original,
+      List<WakePlanOccurrenceException> rezoned,
+    })?
+    rezonedExceptions;
     var rowsBeforeMove = <String, AlarmOccurrence?>{};
-    final droppedExceptions = await _resolveEditedExceptions(
-      wakePlanId: pendingPlan.id,
-      repeatRule: pendingPlan.repeatRule,
-    );
+    var droppedExceptions = <WakePlanOccurrenceException>[];
+
+    // Days and times only mean something together with their zone, so a zone
+    // change is never saved in part.
+    Future<void> persistEdit() {
+      return _store.transaction(() async {
+        await _store.saveWakePlan(pendingPlan);
+        if (rezonedFrom != null) {
+          rezonedExceptions = await _moveExceptionsToDeviceTime(
+            rezonedFrom,
+            now,
+          );
+          rowsBeforeMove = await _moveDisabledOccurrences(
+            from: rezonedFrom,
+            to: pendingPlan,
+            now: now,
+          );
+        }
+        droppedExceptions = await _resolveEditedExceptions(
+          wakePlanId: pendingPlan.id,
+          repeatRule: pendingPlan.repeatRule,
+        );
+      });
+    }
+
+    // A zone change waits for the old zone's alarms to be cancelled, which also
+    // settles the pending ones before their rows are converted.
+    if (rezonedFrom == null) {
+      await persistEdit();
+    }
 
     Future<void> restoreExceptionsBeforeRestore({
       bool restorePreviousZone = true,
@@ -1945,19 +1972,18 @@ class WakePlanService {
       // before the occurrence bundle gets rebuilt against [previousPlan],
       // or that rebuild will look for a canonical occurrence on a day this
       // edit's exception state still excludes/relocates.
-      for (final exception in droppedExceptions) {
-        await _store.saveOccurrenceException(exception);
-      }
-      await onBeforeRestore?.call();
-      if (restorePreviousZone && rezonedExceptions != null) {
-        await _replaceExceptions(
-          remove: rezonedExceptions.rezoned,
-          save: rezonedExceptions.original,
-        );
-      }
-      if (restorePreviousZone && rowsBeforeMove.isNotEmpty) {
-        await _restoreMovedOccurrences(pendingPlan.id, rowsBeforeMove, now);
-      }
+      await _store.transaction(() async {
+        for (final exception in droppedExceptions) {
+          await _store.saveOccurrenceException(exception);
+        }
+        await onBeforeRestore?.call();
+        final moved = rezonedExceptions;
+        if (restorePreviousZone && rezonedFrom != null && moved != null) {
+          await _replaceExceptions(remove: moved.rezoned, save: moved.original);
+          await _restoreMovedOccurrences(pendingPlan.id, rowsBeforeMove, now);
+          await _store.saveWakePlan(rezonedFrom.copyWith(updatedAt: now));
+        }
+      });
     }
 
     final cancelResult = await _cancelFutureReservedOccurrences(
@@ -2025,11 +2051,16 @@ class WakePlanService {
     }
 
     if (rezonedFrom != null) {
-      rowsBeforeMove = await _moveDisabledOccurrences(
-        from: rezonedFrom,
-        to: pendingPlan,
-        now: now,
-      );
+      try {
+        await persistEdit();
+      } catch (_) {
+        await _restoreCancelledOccurrences(
+          plan: rezonedFrom,
+          occurrences: cancelResult.successfullyCancelledOccurrences,
+          now: now,
+        );
+        rethrow;
+      }
     }
     final scheduleResult = await _generateAndSchedule(
       plan: pendingPlan,
