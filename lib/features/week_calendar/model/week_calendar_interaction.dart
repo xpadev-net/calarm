@@ -332,9 +332,8 @@ class WeekCalendarWakePlanTapTarget {
     required this.wakePlan,
     required this.targetDay,
     CalendarDay? originalDay,
-    DateTime? targetAt,
-  }) : originalDay = originalDay ?? targetDay,
-       _targetAt = targetAt;
+    this._targetAt,
+  }) : originalDay = originalDay ?? targetDay;
 
   final WakePlan wakePlan;
   final CalendarDay targetDay;
