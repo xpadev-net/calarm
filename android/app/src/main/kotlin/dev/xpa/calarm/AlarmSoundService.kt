@@ -6,14 +6,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.Ringtone
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.util.Log
 
 /**
@@ -22,8 +16,7 @@ import android.util.Log
  * only a notification while the device is in use.
  */
 class AlarmSoundService : Service() {
-    private var ringtone: Ringtone? = null
-    private var vibrator: Vibrator? = null
+    private val player = AlarmPlayer(this)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -45,15 +38,12 @@ class AlarmSoundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startSound()
-        if (ringing.any { it.vibrationEnabled }) startVibration() else stopVibration()
+        player.play(vibrate = ringing.any { it.vibrationEnabled })
         return START_STICKY
     }
 
     override fun onDestroy() {
-        ringtone?.stop()
-        ringtone = null
-        stopVibration()
+        player.stop()
         super.onDestroy()
     }
 
@@ -77,65 +67,6 @@ class AlarmSoundService : Service() {
             startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
         } else {
             startForeground(id, notification)
-        }
-    }
-
-    private fun startSound() {
-        if (ringtone != null) return
-        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        ringtone = RingtoneManager.getRingtone(this, alarmUri)?.apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                audioAttributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                isLooping = true
-            }
-            play()
-        }
-    }
-
-    private fun startVibration() {
-        stopVibration()
-        val alarmVibrator = alarmVibrator() ?: return
-        vibrator = alarmVibrator
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 400), 0)
-            val attributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .build()
-            alarmVibrator.vibrate(effect, attributes)
-        } else {
-            @Suppress("DEPRECATION")
-            alarmVibrator.vibrate(longArrayOf(0, 800, 400), 0)
-        }
-    }
-
-    private fun stopVibration() {
-        vibrator?.cancel()
-        vibrator = null
-    }
-
-    internal fun alarmVibrator(
-        vibratorManagerProvider: () -> VibratorManager? = {
-            getSystemService(VibratorManager::class.java)
-        },
-        vibratorProvider: () -> Vibrator? = {
-            getSystemService(Vibrator::class.java)
-        },
-    ): Vibrator? {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                vibratorManagerProvider()?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                vibratorProvider()
-            }
-        } catch (_: RuntimeException) {
-            null
         }
     }
 

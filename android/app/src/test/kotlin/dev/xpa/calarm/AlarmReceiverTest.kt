@@ -740,7 +740,7 @@ class AlarmReceiverTest {
             AlarmStopActivity::class.java,
             AlarmIntents.stopActivityIntent(context, enabled.platformAlarmId),
         ).setup().get()
-        runSoundService()
+        val service = runSoundService()
 
         assertTrue(shadowVibrator().isVibrating)
         assertEquals(0, shadowVibrator().repeat)
@@ -748,6 +748,8 @@ class AlarmReceiverTest {
             .getChildAt(0) as LinearLayout
         swipeToDismissHandle(layout).performClick()
         assertNotNull(Shadows.shadowOf(application).nextStoppedService)
+        service.onDestroy()
+        assertTrue(shadowVibrator().isCancelled)
 
         ShadowVibrator.reset()
         val disabled = alarmRequest("android:plan:vibrate-disabled", vibrationEnabled = false)
@@ -770,8 +772,7 @@ class AlarmReceiverTest {
             Shadows.shadowOf(AlarmIntents.showIntent(context, request.platformAlarmId)).savedIntent,
         ).setup().get()
 
-        val service = Robolectric.buildService(AlarmSoundService::class.java).create().get()
-        val resolved = service.alarmVibrator(
+        val resolved = AlarmPlayer(context).alarmVibrator(
             vibratorManagerProvider = { null },
             vibratorProvider = { null },
         )
@@ -859,6 +860,26 @@ class AlarmReceiverTest {
         ).performClick()
 
         assertTrue(AlarmStore(context).ringing().isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `the stop screen rings itself when the sound service may not be started`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val request = alarmRequest("android:plan:screen-rings", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(AlarmStore(context).markRinging(request.platformAlarmId))
+        val activity = Robolectric.buildActivity(
+            AlarmStopActivity::class.java,
+            AlarmIntents.stopActivityIntent(context, request.platformAlarmId),
+        ).setup().get()
+        assertTrue(shadowVibrator().isVibrating)
+
+        swipeToDismissHandle(
+            activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as LinearLayout,
+        ).performClick()
+
+        assertTrue(shadowVibrator().isCancelled)
     }
 
     @Test

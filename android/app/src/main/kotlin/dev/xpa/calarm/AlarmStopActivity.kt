@@ -22,6 +22,7 @@ import java.text.DateFormat
 import java.util.Date
 
 class AlarmStopActivity : Activity() {
+    private val fallbackPlayer = AlarmPlayer(this)
     private var platformAlarmId: String? = null
     private var alarmCleanedUp = false
     private var isRinging = true
@@ -93,7 +94,7 @@ class AlarmStopActivity : Activity() {
         contentLayout = layout
         setContentView(layout)
         if (isRinging) {
-            AlarmSoundService.refresh(this)
+            ring()
             startClockTick()
         }
     }
@@ -123,7 +124,7 @@ class AlarmStopActivity : Activity() {
             swipeToDismissView = swipeTrack
             contentLayout?.addView(swipeTrack)
         }
-        AlarmSoundService.refresh(this)
+        ring()
         startClockTick()
     }
 
@@ -135,6 +136,7 @@ class AlarmStopActivity : Activity() {
 
     override fun onDestroy() {
         stopClockTick()
+        fallbackPlayer.stop()
         if (!isChangingConfigurations) {
             cleanupAlarm()
         }
@@ -298,6 +300,12 @@ class AlarmStopActivity : Activity() {
         }
     }
 
+    /** Rings from this screen only when the sound service may not be started. */
+    private fun ring() {
+        if (AlarmSoundService.refresh(this)) return
+        fallbackPlayer.play(vibrate = AlarmStore(this).ringing().any { it.vibrationEnabled })
+    }
+
     private fun startClockTick() {
         clockHandler.removeCallbacks(clockTick)
         updateCurrentTime()
@@ -331,6 +339,7 @@ class AlarmStopActivity : Activity() {
 
         alarmCleanedUp = true
         stopClockTick()
+        fallbackPlayer.stop()
         val alarmId = platformAlarmId ?: return
         AlarmStore(this).removeStopped(alarmId)
         AlarmSoundService.refresh(this)
