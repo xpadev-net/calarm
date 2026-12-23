@@ -122,6 +122,101 @@ void main() {
     );
   }
 
+  group('WakePlanService one-time plans', () {
+    final nextMonth = CalendarDay(year: 2026, month: 8, day: 10);
+
+    test('registers a one-time plan beyond the rolling horizon', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+
+      final result = await service(
+        store: store,
+        gateway: gateway,
+      ).createPlan(buildPlan(repeatRule: RepeatRule.oneTime(nextMonth)));
+
+      expect(result.status, WakePlanSchedulingStatus.scheduled);
+      expect(gateway.scheduledRequests.map((request) => request.scheduledAt), [
+        DateTime(2026, 8, 10, 6, 45),
+        DateTime(2026, 8, 10, 6, 50),
+        DateTime(2026, 8, 10, 6, 55),
+        DateTime(2026, 8, 10, 7),
+      ]);
+    });
+
+    test(
+      'reconciliation registers occurrences that were never saved',
+      () async {
+        final store = _LoggingWakePlanServiceStore();
+        final gateway = FakeNativeAlarmGateway();
+        store.wakePlans = [
+          buildPlan(repeatRule: RepeatRule.oneTime(nextMonth)),
+        ];
+
+        final results = await service(
+          store: store,
+          gateway: gateway,
+        ).reconcileSchedules();
+
+        expect(results.single.status, WakePlanSchedulingStatus.scheduled);
+        expect(gateway.scheduledRequests, hasLength(4));
+      },
+    );
+
+    test(
+      'reconciliation retries registration once permission is granted',
+      () async {
+        final store = _LoggingWakePlanServiceStore();
+        final gateway = FakeNativeAlarmGateway(
+          capability: const NativeAlarmCapability(
+            permissionStatus: NativeAlarmPermissionStatus.denied,
+            canScheduleAlarms: false,
+            canRequestPermission: true,
+          ),
+        );
+        final subject = service(store: store, gateway: gateway);
+        await subject.createPlan(buildPlan());
+        store.wakePlans = [buildPlan()];
+
+        gateway.capability = const NativeAlarmCapability(
+          permissionStatus: NativeAlarmPermissionStatus.authorized,
+          canScheduleAlarms: true,
+          canRequestPermission: true,
+          supportsInventory: true,
+        );
+        gateway.scheduledRequests.clear();
+        final results = await subject.reconcileSchedules();
+
+        expect(results.single.status, WakePlanSchedulingStatus.scheduled);
+        expect(gateway.scheduledRequests, hasLength(4));
+      },
+    );
+
+    test('reconciliation ignores a one-time plan that has passed', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      store.wakePlans = [buildPlan()];
+
+      final results = await service(
+        store: store,
+        gateway: gateway,
+        clockNow: DateTime(2026, 7, 7),
+      ).reconcileSchedules();
+
+      expect(results, isEmpty);
+      expect(gateway.scheduledRequests, isEmpty);
+    });
+
+    test('does not report success when the date has passed', () async {
+      final result = await service(
+        store: _LoggingWakePlanServiceStore(),
+        gateway: FakeNativeAlarmGateway(),
+        clockNow: DateTime(2026, 7, 7),
+      ).createPlan(buildPlan());
+
+      expect(result.status, WakePlanSchedulingStatus.scheduleFailed);
+    });
+  });
+
   group('WakePlanService createPlan', () {
     test(
       'saves plan, generates occurrences, schedules them, and persists ids',

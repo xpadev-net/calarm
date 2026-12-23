@@ -724,10 +724,11 @@ class WakePlanService {
             inventory: inventoryPreparation.inventory,
           );
         } else {
-          final recoveryOccurrenceIds = persistedOccurrences
-              .where((occurrence) => _isEligibleRecoveryMarker(occurrence, now))
-              .map((occurrence) => occurrence.id)
-              .toSet();
+          final recoveryOccurrenceIds = await _oneTimeRecoveryOccurrenceIds(
+            plan: plan,
+            now: now,
+            persistedOccurrences: persistedOccurrences,
+          );
           if (recoveryOccurrenceIds.isEmpty) {
             if (inventoryPreparation.recoveryPlanIds.contains(plan.id)) {
               results.add(
@@ -2679,6 +2680,38 @@ class WakePlanService {
             !occurrence.hasNativeReservation);
   }
 
+  /// Future occurrences of a one-time plan that reconciliation still has to
+  /// register: interrupted mutations, rows whose native registration failed
+  /// (e.g. before a permission was granted), and every occurrence of a plan
+  /// that was saved without any.
+  Future<Set<String>> _oneTimeRecoveryOccurrenceIds({
+    required WakePlan plan,
+    required DateTime now,
+    required List<AlarmOccurrence> persistedOccurrences,
+  }) async {
+    final markerIds = {
+      for (final occurrence in persistedOccurrences)
+        if (_isEligibleRecoveryMarker(occurrence, now)) occurrence.id,
+    };
+    final failedIds = {
+      for (final occurrence in persistedOccurrences)
+        if (occurrence.status == AlarmOccurrenceStatus.failed) occurrence.id,
+    };
+    if (persistedOccurrences.isNotEmpty && failedIds.isEmpty) {
+      return markerIds;
+    }
+    final desiredIds = await _canonicalFutureOccurrenceIds(
+      plan: plan,
+      now: now,
+    );
+    return {
+      ...markerIds,
+      ...persistedOccurrences.isEmpty
+          ? desiredIds
+          : desiredIds.intersection(failedIds),
+    };
+  }
+
   Future<Set<String>> _canonicalFutureOccurrenceIds({
     required WakePlan plan,
     required DateTime now,
@@ -2994,8 +3027,7 @@ class WakePlanService {
   bool _requiresFutureOccurrence(WakePlan plan) {
     return plan.isEnabled &&
         !plan.isDeleted &&
-        plan.status != WakePlanStatus.finished &&
-        plan.repeatRule.type == RepeatType.weekly;
+        plan.status != WakePlanStatus.finished;
   }
 
   WakePlanSchedulingResult _emptyScheduleFailureResult({
@@ -3022,11 +3054,20 @@ class WakePlanService {
     required DateTime now,
   }) async {
     final exceptions = await _store.fetchExceptionsForPlan(plan.id);
-    final startDay = CalendarDay.fromDateTime(now);
+    final today = CalendarDay.fromDateTime(now);
+    var startDay = today;
+    var endExclusive = today.addDays(_rollingScheduleDays);
+    // The rolling horizon only works for plans that are replenished later. A
+    // one-time plan has to be registered however far away its date is.
+    final oneTimeDate = plan.repeatRule.oneTimeDate;
+    if (oneTimeDate != null && oneTimeDate.compareTo(endExclusive) >= 0) {
+      startDay = oneTimeDate;
+      endExclusive = oneTimeDate.addDays(1);
+    }
     final occurrencePlan = _occurrencePlanner.plan(
       wakePlan: plan,
       startDay: startDay,
-      endExclusive: startDay.addDays(_rollingScheduleDays),
+      endExclusive: endExclusive,
       // Native alarms must always be strictly future. Advancing the planner's
       // boundary by the smallest DateTime unit also lets its weekly fallback
       // search run when the only occurrence in the current horizon is due now.
