@@ -24,7 +24,7 @@ void main() {
           ..exceptions.add(
             WakePlanOccurrenceException(
               wakePlanId: 'plan-1',
-              originalDay: monday.addDays(-1),
+              originalDay: monday,
               type: WakePlanOccurrenceExceptionType.moved,
               movedToDay: monday,
               movedToTargetTime: TimeOfDayMinutes.fromHourMinute(

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/bootstrap/app_bootstrap.dart';
 import '../../../core/theme/calarm_panel.dart';
 import '../../../core/time/time.dart';
+import '../../wake_plan/application/holiday_set_provider.dart';
 import '../../wake_plan/application/wake_plan_service_providers.dart';
 import '../../wake_plan/data/wake_plan_data.dart';
 import '../application/alarm_ringing_controller.dart';
@@ -26,6 +27,7 @@ final alarmRingingControllerProvider = FutureProvider<AlarmRingingController>((
     nativeAlarmGateway: ref.watch(alarmRingingNativeAlarmGatewayProvider),
     clock: ref.watch(alarmRingingClockProvider),
     coordinator: ref.watch(wakePlanMutationCoordinatorProvider),
+    holidays: () => ref.read(activeHolidaySetProvider).value ?? const {},
   );
 });
 

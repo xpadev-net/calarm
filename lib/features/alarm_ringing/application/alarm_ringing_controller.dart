@@ -17,12 +17,18 @@ class AlarmRingingController {
     required this.nativeAlarmGateway,
     required this.coordinator,
     AlarmRingingClock? clock,
+    this.holidays = _noHolidays,
   }) : _clock = clock ?? DateTime.now;
+
+  static Set<CalendarDay> _noHolidays() => const {};
 
   final AlarmRingingStore store;
   final NativeAlarmGateway nativeAlarmGateway;
   final WakePlanMutationCoordinator coordinator;
   final AlarmRingingClock _clock;
+
+  /// The holidays that scheduling skips.
+  final Set<CalendarDay> Function() holidays;
 
   Future<AlarmRingingSnapshot?> loadCurrentRinging() async {
     await coordinator.run(_replayPendingDismissals);
@@ -362,6 +368,9 @@ class AlarmRingingController {
     AlarmOccurrence current,
     List<WakePlanOccurrenceException> exceptions,
   ) {
+    if (!exceptions.any((exception) => exception.isMoved)) {
+      return null;
+    }
     // Scheduling takes natural windows before moved ones, so an alarm they
     // share belongs to the natural one. A window starts at most a day early.
     final replacedDays = {
@@ -370,7 +379,7 @@ class AlarmRingingController {
     final day = current.scheduledAt.day;
     for (final naturalDay in [day, day.addDays(1)]) {
       if (!replacedDays.contains(naturalDay) &&
-          plan.occursOnConsideringHolidays(naturalDay, const {}) &&
+          plan.occursOnConsideringHolidays(naturalDay, holidays()) &&
           const OccurrencePlanner()
               .wakeInstanceFor(plan, naturalDay)
               .occurrences

@@ -548,49 +548,54 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
     int? contentFirstDayIndex;
     int? contentWindowDays;
     return Positioned.fill(
-      child: ClipRect(
-        child: Stack(
-          children: [
-            AnimatedBuilder(
-              animation: _scrollController,
-              builder: (context, _) {
-                final offset = _scrollController.hasClients
-                    ? _scrollController.offset
-                    : 0.0;
-                final viewportHeight = constraints.maxHeight > 0
-                    ? constraints.maxHeight
-                    : 0.0;
-                // A 1-day buffer on each side covers a block whose visible
-                // portion pokes into the viewport from just outside it.
-                final firstDayIndex = (offset / _dayHeight).floor() - 1;
-                final lastDayIndex = ((offset + viewportHeight) / _dayHeight)
-                    .ceil();
-                final windowDays = (lastDayIndex - firstDayIndex + 2).clamp(
-                  1,
-                  1 << 20,
-                );
-                if (content == null ||
-                    contentFirstDayIndex != firstDayIndex ||
-                    contentWindowDays != windowDays) {
-                  content = buildContent(
-                    constraints: constraints,
-                    firstDayIndex: firstDayIndex,
-                    windowDays: windowDays,
+      // The scrollable expects every node inside it to be tagged like the
+      // viewport's own.
+      child: Semantics(
+        tagForChildren: RenderViewport.useTwoPaneSemantics,
+        child: ClipRect(
+          child: Stack(
+            children: [
+              AnimatedBuilder(
+                animation: _scrollController,
+                builder: (context, _) {
+                  final offset = _scrollController.hasClients
+                      ? _scrollController.offset
+                      : 0.0;
+                  final viewportHeight = constraints.maxHeight > 0
+                      ? constraints.maxHeight
+                      : 0.0;
+                  // A 1-day buffer on each side covers a block whose visible
+                  // portion pokes into the viewport from just outside it.
+                  final firstDayIndex = (offset / _dayHeight).floor() - 1;
+                  final lastDayIndex = ((offset + viewportHeight) / _dayHeight)
+                      .ceil();
+                  final windowDays = (lastDayIndex - firstDayIndex + 2).clamp(
+                    1,
+                    1 << 20,
                   );
-                  contentFirstDayIndex = firstDayIndex;
-                  contentWindowDays = windowDays;
-                }
+                  if (content == null ||
+                      contentFirstDayIndex != firstDayIndex ||
+                      contentWindowDays != windowDays) {
+                    content = buildContent(
+                      constraints: constraints,
+                      firstDayIndex: firstDayIndex,
+                      windowDays: windowDays,
+                    );
+                    contentFirstDayIndex = firstDayIndex;
+                    contentWindowDays = windowDays;
+                  }
 
-                return Positioned(
-                  left: 0,
-                  right: 0,
-                  top: (firstDayIndex * _dayHeight) - offset,
-                  height: windowDays * _dayHeight,
-                  child: content!,
-                );
-              },
-            ),
-          ],
+                  return Positioned(
+                    left: 0,
+                    right: 0,
+                    top: (firstDayIndex * _dayHeight) - offset,
+                    height: windowDays * _dayHeight,
+                    child: content!,
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -768,12 +773,7 @@ class _OverlaidScrollView extends CustomScrollView {
       fit: StackFit.expand,
       children: [
         super.buildViewport(context, offset, axisDirection, slivers),
-        // The scrollable expects every node inside it to be tagged like the
-        // viewport's own.
-        Semantics(
-          tagForChildren: RenderViewport.useTwoPaneSemantics,
-          child: overlay,
-        ),
+        overlay,
       ],
     );
   }
