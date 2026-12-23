@@ -1151,7 +1151,10 @@ class _AlarmRingingStore implements AlarmRingingStore {
   bool throwAfterNextComplete = false;
 
   @override
-  Future<List<WakePlan>> fetchWakePlans({required DateTime now}) async {
+  Future<List<WakePlan>> fetchWakePlans({
+    required DateTime now,
+    bool includeExpiredOneTimeHistory = false,
+  }) async {
     return plans;
   }
 

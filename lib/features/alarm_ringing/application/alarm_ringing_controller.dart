@@ -27,7 +27,11 @@ class AlarmRingingController {
     await coordinator.run(_replayPendingDismissals);
     final native = await _loadNativeState();
     final now = _clock();
-    final plans = await store.fetchWakePlans(now: now);
+    // An alarm can ring past the point its one-time plan becomes history.
+    final plans = await store.fetchWakePlans(
+      now: now,
+      includeExpiredOneTimeHistory: native.ringing.isNotEmpty,
+    );
     final snapshots = <AlarmRingingSnapshot>[];
 
     for (final plan in plans) {
@@ -85,7 +89,10 @@ class AlarmRingingController {
     }
 
     final now = _clock();
-    final plans = await store.fetchWakePlans(now: now);
+    final plans = await store.fetchWakePlans(
+      now: now,
+      includeExpiredOneTimeHistory: true,
+    );
     final timeZoneId = plans
         .where((plan) => plan.id == occurrence.wakePlanId)
         .firstOrNull
@@ -351,7 +358,10 @@ class _NativeAlarmState {
 }
 
 abstract class AlarmRingingStore {
-  Future<List<WakePlan>> fetchWakePlans({required DateTime now});
+  Future<List<WakePlan>> fetchWakePlans({
+    required DateTime now,
+    bool includeExpiredOneTimeHistory = false,
+  });
 
   Future<AlarmOccurrence?> fetchAlarmOccurrence(String id);
 
@@ -382,8 +392,14 @@ class AlarmRingingRepositoryStore implements AlarmRingingStore {
   final WakePlanRepository _repository;
 
   @override
-  Future<List<WakePlan>> fetchWakePlans({required DateTime now}) {
-    return _repository.fetchWakePlans(now: now);
+  Future<List<WakePlan>> fetchWakePlans({
+    required DateTime now,
+    bool includeExpiredOneTimeHistory = false,
+  }) {
+    return _repository.fetchWakePlans(
+      now: now,
+      includeExpiredOneTimeHistory: includeExpiredOneTimeHistory,
+    );
   }
 
   @override
