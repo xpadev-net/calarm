@@ -113,6 +113,39 @@ class RunnerTests: XCTestCase {
 
   @available(iOS 26.0, *)
   @MainActor
+  func testBridgeAlarmLimitKeepsTheFurtherAlarmWhenTheRetryFails() async {
+    let fake = FakeAlarmKitNativeClient()
+    fake.alarmLimit = 1
+    // The far alarm, the rejected request, then the retry that fails.
+    fake.failedScheduleAttempts = [3]
+    let bridge = AlarmKitBridge(nativeClient: fake)
+    func request(_ name: String, _ offset: TimeInterval) -> ScheduleRequest {
+      let date = Date(timeIntervalSince1970: 1_900_000_000 + offset)
+      return ScheduleRequest(
+        occurrenceId: "occurrence-\(name)",
+        reservationId: "reservation-\(name)",
+        wakePlanId: "wake-plan-1",
+        scheduledAt: date,
+        targetAt: date,
+        soundId: "default",
+        vibrationEnabled: true
+      )
+    }
+    let farId = calarmPlatformAlarmId(for: "reservation-far")
+    clearMirror()
+    defer { clearMirror() }
+
+    let far = await bridge.scheduleAlarm(request("far", 3600))
+    XCTAssertEqual(far.status, "success")
+    let near = await bridge.scheduleAlarm(request("near", 0))
+
+    XCTAssertEqual(near.status, "failure")
+    XCTAssertEqual(fake.nativeAlarmIds, Set([farId.uppercased()]))
+    XCTAssertTrue(mirrorContains(farId))
+  }
+
+  @available(iOS 26.0, *)
+  @MainActor
   func testSetCoverageNoticeWithoutDateOnlyRemovesTheNotice() async {
     let bridge = AlarmKitBridge(nativeClient: FakeAlarmKitNativeClient())
 

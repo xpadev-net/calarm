@@ -1203,14 +1203,30 @@ final class AlarmKitBridge {
           }),
           let latestAlarmId = UUID(uuidString: latest.platformAlarmId)
         else { throw AlarmManager.AlarmError.maximumLimitReached }
+        let latestAuthority = (try? loadReservationAuthorities())?[latest.reservationId]
         try persistRetirement(latest)
         try nativeClientForAlarmKit().cancel(id: latestAlarmId)
         mirror.removeValue(forKey: latest.platformAlarmId)
         try saveMirrorState(mirror, pending: pendingMirror)
-        scheduledPlatformAlarmId = try await nativeClientForAlarmKit().schedule(
-          id: alarmId,
-          request: request
-        )
+        do {
+          scheduledPlatformAlarmId = try await nativeClientForAlarmKit().schedule(
+            id: alarmId,
+            request: request
+          )
+        } catch {
+          // Nothing took the place of the alarm that was given up, so it returns.
+          if let previous = latest.scheduleRequest(),
+            (try? await nativeClientForAlarmKit().schedule(
+              id: latestAlarmId,
+              request: previous
+            )) != nil
+          {
+            restoreReservationAuthority(latestAuthority, reservationId: latest.reservationId)
+            mirror[latest.platformAlarmId] = latest
+            try? saveMirrorState(mirror, pending: pendingMirror)
+          }
+          throw error
+        }
       }
       guard try canonicalPlatformAlarmId(scheduledPlatformAlarmId) == platformAlarmId else {
         throw MirrorValidationError.invalid
