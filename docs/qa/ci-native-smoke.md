@@ -88,7 +88,7 @@ Smoke steps when supported:
 - Run `integration_test/native_alarm_smoke_test.dart`, which builds the app, in the `iOS simulator tests (smoke)` job.
 - Run the `RunnerTests` XCTest suite in the separate `iOS simulator tests (xctest)` job, in parallel with the smoke job; XCTest failure or timeout fails that job.
 - Parse the machine-readable smoke outcome from the test log and keep the summary `BLOCKED` unless schedule, cancel, test-alarm, and cleanup cancel semantics all succeed.
-- Retry a timed-out smoke test once after erasing and rebooting the simulator, keeping the first attempt's test log, app log entries, and screenshot. A second timeout fails CI.
+- Retry a timed-out smoke test once after erasing and rebooting the simulator, keeping the first attempt's test log, app log entries, and screenshot. A second timeout, or a failure to erase or boot the simulator, fails CI.
 - Treat hosted simulator permission-missing paths as bounded `BLOCKED` evidence instead of failing the workflow. Ordinary non-timeout test failures still fail CI. This preserves build and log evidence while keeping the iOS 26+ real-device runtime gate blocked.
 - Upload Flutter logs, `simctl` logs, app log entries, and a screenshot when available.
 
