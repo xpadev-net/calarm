@@ -2692,10 +2692,9 @@ class WakePlanService {
 
   /// Future occurrences of a one-time plan that reconciliation still has to
   /// register: interrupted mutations, and rows that are cancelled or failed
-  /// although the plan still wants them. If every row around the plan's date is
-  /// cancelled or failed (or there is none), the replacement rows were never
-  /// saved, and desired occurrences without a row are registered too. Rows of a
-  /// date the plan has since been moved away from don't count.
+  /// although the plan still wants them. Occurrences without a row are
+  /// registered when the plan has no row at all, or has a cancelled or failed
+  /// one, which is what an unfinished registration or replacement leaves.
   Future<Set<String>> _oneTimeRecoveryOccurrenceIds({
     required WakePlan plan,
     required DateTime now,
@@ -2704,31 +2703,23 @@ class WakePlanService {
     final persistedById = {
       for (final occurrence in persistedOccurrences) occurrence.id: occurrence,
     };
+    bool isUnregistered(AlarmOccurrenceStatus? status) =>
+        status == AlarmOccurrenceStatus.cancelled ||
+        status == AlarmOccurrenceStatus.failed;
+    final includesMissing =
+        persistedOccurrences.isEmpty ||
+        persistedOccurrences.any((row) => isUnregistered(row.status));
     final desiredIds = await _canonicalFutureOccurrenceIds(
       plan: plan,
       now: now,
     );
-    final unregisteredIds = desiredIds.where((id) {
-      final status = persistedById[id]?.status;
-      return status == AlarmOccurrenceStatus.cancelled ||
-          status == AlarmOccurrenceStatus.failed;
-    }).toSet();
-    final date = plan.repeatRule.oneTimeDate!;
-    final wasNeverSaved = persistedOccurrences
-        .where((occurrence) {
-          final day = occurrence.scheduledAt.day;
-          return day == date || day == date.addDays(-1);
-        })
-        .every(
-          (occurrence) =>
-              occurrence.status == AlarmOccurrenceStatus.cancelled ||
-              occurrence.status == AlarmOccurrenceStatus.failed,
-        );
     return {
       for (final occurrence in persistedOccurrences)
         if (_isEligibleRecoveryMarker(occurrence, now)) occurrence.id,
-      ...unregisteredIds,
-      if (wasNeverSaved) ...desiredIds.where((id) => persistedById[id] == null),
+      for (final id in desiredIds)
+        if (isUnregistered(persistedById[id]?.status) ||
+            (includesMissing && persistedById[id] == null))
+          id,
     };
   }
 

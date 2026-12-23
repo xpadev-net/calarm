@@ -208,9 +208,15 @@ void main() {
       gateway.inventoryRows.clear();
       gateway.scheduledRequests.clear();
 
-      await subject.reconcileSchedules();
+      final results = await subject.reconcileSchedules();
 
-      expect(gateway.scheduledRequests, hasLength(4));
+      expect(results.single.status, WakePlanSchedulingStatus.scheduled);
+      expect(gateway.scheduledRequests.map((request) => request.scheduledAt), [
+        DateTime(2026, 8, 10, 6, 45),
+        DateTime(2026, 8, 10, 6, 50),
+        DateTime(2026, 8, 10, 6, 55),
+        DateTime(2026, 8, 10, 7),
+      ]);
     });
 
     test('re-registers cancelled rows with a new generation', () async {
@@ -240,6 +246,39 @@ void main() {
 
       expect(results.single.status, WakePlanSchedulingStatus.scheduled);
       expect(gateway.inventoryRows, hasLength(4));
+    });
+
+    test('registers added occurrences beside a turned-off one', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      final wider = buildPlan(startOffset: const Duration(minutes: 30));
+      store
+        ..wakePlans = [wider]
+        // An interrupted widening: old rows cancelled, one turned off.
+        ..storedOccurrences = [
+          buildOccurrence(
+            id: 'plan-1:20640:405',
+            time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 45),
+            status: AlarmOccurrenceStatus.userDisabled,
+            platformAlarmId: null,
+          ),
+          buildOccurrence(
+            id: 'plan-1:20640:420',
+            status: AlarmOccurrenceStatus.cancelled,
+            platformAlarmId: null,
+          ),
+        ];
+
+      await service(store: store, gateway: gateway).reconcileSchedules();
+
+      expect(gateway.scheduledRequests.map((request) => request.scheduledAt), [
+        DateTime(2026, 7, 6, 6, 30),
+        DateTime(2026, 7, 6, 6, 35),
+        DateTime(2026, 7, 6, 6, 40),
+        DateTime(2026, 7, 6, 6, 50),
+        DateTime(2026, 7, 6, 6, 55),
+        DateTime(2026, 7, 6, 7),
+      ]);
     });
 
     test('reconciliation ignores a one-time plan that has passed', () async {
