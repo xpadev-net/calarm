@@ -2065,12 +2065,30 @@ class WakePlanService {
       try {
         await persistEdit();
       } catch (_) {
-        await _restoreCancelledOccurrences(
+        final restoration = await _restoreCancelledOccurrences(
           plan: rezonedFrom,
           occurrences: cancelResult.successfullyCancelledOccurrences,
           now: now,
         );
-        rethrow;
+        if (restoration.isSuccess && restoration.persistenceError == null) {
+          rethrow;
+        }
+        // The old alarms are missing, which a plain save error would hide.
+        return _failedMutationResult(
+          wakePlanId: pendingPlan.id,
+          status: WakePlanSchedulingStatus.recoveryRequired,
+          scheduleResult: null,
+          cancelResult: cancelResult.cancelResult,
+          compensationScheduleResult: restoration.scheduleResult,
+          occurrences: restoration.occurrences,
+          databaseState: restoration.databaseStateKnown
+              ? WakePlanDatabaseState.persisted
+              : WakePlanDatabaseState.unknown,
+          persistenceError: restoration.persistenceError,
+          warning: WakePlanSchedulingWarning.recoveryRequired(
+            'Wake plan cancellation could not be fully compensated.',
+          ),
+        );
       }
     }
     final scheduleResult = await _generateAndSchedule(
