@@ -17,6 +17,14 @@ abstract class WakePlanServiceStore {
 
   Future<void> saveWakePlan(WakePlan plan);
 
+  Future<void> pruneOccurrenceHistory({
+    required DateTime now,
+    required Set<String> keepOccurrenceIds,
+    required Set<String> keepReservationIds,
+    required Set<String> keepPlatformAlarmIds,
+    required Set<String> keepWakePlanIds,
+  });
+
   Future<void> softDeleteWakePlan({
     required String id,
     required DateTime updatedAt,
@@ -69,6 +77,23 @@ class WakePlanRepositoryServiceStore implements WakePlanServiceStore {
   fetchAlarmOccurrencesByPlatformAlarmIds(Set<String> platformAlarmIds) {
     return _repository.fetchAlarmOccurrencesByPlatformAlarmIds(
       platformAlarmIds,
+    );
+  }
+
+  @override
+  Future<void> pruneOccurrenceHistory({
+    required DateTime now,
+    required Set<String> keepOccurrenceIds,
+    required Set<String> keepReservationIds,
+    required Set<String> keepPlatformAlarmIds,
+    required Set<String> keepWakePlanIds,
+  }) {
+    return _repository.pruneOccurrenceHistory(
+      now: now,
+      keepOccurrenceIds: keepOccurrenceIds,
+      keepReservationIds: keepReservationIds,
+      keepPlatformAlarmIds: keepPlatformAlarmIds,
+      keepWakePlanIds: keepWakePlanIds,
     );
   }
 

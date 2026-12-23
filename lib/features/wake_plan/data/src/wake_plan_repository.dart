@@ -106,6 +106,7 @@ class WakePlanRepository {
   WakePlanRepository(this._database);
 
   static const Duration oneTimeHistoryRetention = Duration(minutes: 30);
+  static const Duration occurrenceHistoryRetention = Duration(days: 30);
   static const int _appSettingsId = 1;
 
   final WakePlanDatabase _database;
@@ -652,6 +653,68 @@ class WakePlanRepository {
         corruptOccurrenceWakePlanIds: corruptOccurrenceWakePlanIds,
       );
     });
+  }
+
+  /// Deletes occurrence rows that rang, or were to ring, more than
+  /// [occurrenceHistoryRetention] ago. Only the caller knows what the platform
+  /// still holds, so those identities are passed in to be kept. Rows with a
+  /// pending dismissal or enable/disable, rows that cannot be read, and rows of
+  /// [keepWakePlanIds] stay whatever their age.
+  Future<void> pruneOccurrenceHistory({
+    required DateTime now,
+    required Set<String> keepOccurrenceIds,
+    required Set<String> keepReservationIds,
+    required Set<String> keepPlatformAlarmIds,
+    required Set<String> keepWakePlanIds,
+  }) {
+    final cutoffDay = CalendarDay.fromDateTime(
+      now.subtract(occurrenceHistoryRetention),
+    ).daysSinceUnixEpoch;
+    return _database.transaction(() async {
+      final rows =
+          await (_database.select(_database.alarmOccurrenceRows)..where(
+                (row) =>
+                    row.scheduledAtDays.isSmallerThanValue(cutoffDay) &
+                    row.dismissalRequestedAt.isNull(),
+              ))
+              .get();
+      final expiredIds = <String>[
+        for (final row in rows)
+          if (!keepOccurrenceIds.contains(row.id) &&
+              !keepReservationIds.contains(row.reservationId ?? row.id) &&
+              !keepPlatformAlarmIds.contains(row.platformAlarmId) &&
+              !keepWakePlanIds.contains(row.wakePlanId) &&
+              _isPrunable(_tryAlarmOccurrenceFromRow(row)))
+            row.id,
+      ];
+      await _database.batch((batch) {
+        for (final id in expiredIds) {
+          batch.deleteWhere(
+            _database.alarmOccurrenceRows,
+            (row) => row.id.equals(id),
+          );
+        }
+      });
+    });
+  }
+
+  bool _isPrunable(AlarmOccurrence? occurrence) {
+    return switch (occurrence?.status) {
+      // A row still marked scheduled or ringing this long after its time is
+      // history too: not every platform reports that an alarm was stopped.
+      AlarmOccurrenceStatus.scheduled ||
+      AlarmOccurrenceStatus.ringing ||
+      AlarmOccurrenceStatus.dismissed ||
+      AlarmOccurrenceStatus.missed ||
+      AlarmOccurrenceStatus.userDisabled ||
+      AlarmOccurrenceStatus.expired ||
+      AlarmOccurrenceStatus.cancelled ||
+      AlarmOccurrenceStatus.failed => true,
+      AlarmOccurrenceStatus.userDisablePending ||
+      AlarmOccurrenceStatus.userEnablePending ||
+      AlarmOccurrenceStatus.unknownPersisted ||
+      null => false,
+    };
   }
 
   Future<List<AlarmOccurrence>> fetchOccurrencesForCalendarRange({

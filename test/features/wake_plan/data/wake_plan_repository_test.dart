@@ -1292,6 +1292,120 @@ void main() {
     });
   });
 
+  group('occurrence history pruning', () {
+    // 30 days before this is 2026-08-02.
+    final pruneNow = DateTime(2026, 9, 1, 8);
+    final boundary = CalendarDay(year: 2026, month: 8, day: 2);
+
+    Future<void> prune({
+      Set<String> keepOccurrenceIds = const {},
+      Set<String> keepReservationIds = const {},
+      Set<String> keepPlatformAlarmIds = const {},
+      Set<String> keepWakePlanIds = const {},
+    }) {
+      return repository.pruneOccurrenceHistory(
+        now: pruneNow,
+        keepOccurrenceIds: keepOccurrenceIds,
+        keepReservationIds: keepReservationIds,
+        keepPlatformAlarmIds: keepPlatformAlarmIds,
+        keepWakePlanIds: keepWakePlanIds,
+      );
+    }
+
+    Future<Set<String>> remainingIds() async {
+      final rows = await database.select(database.alarmOccurrenceRows).get();
+      return {for (final row in rows) row.id};
+    }
+
+    test('deletes finished rows older than the retention only', () async {
+      await repository.saveWakePlan(buildPlan());
+      await repository.saveAlarmOccurrences([
+        for (final status in AlarmOccurrenceStatus.values)
+          if (status != AlarmOccurrenceStatus.ringing &&
+              status != AlarmOccurrenceStatus.dismissed &&
+              status != AlarmOccurrenceStatus.failed)
+            buildOccurrence(id: status.name, status: status),
+        buildOccurrence(id: 'failed').copyWith(
+          status: AlarmOccurrenceStatus.failed,
+          failureReason: 'nativeError',
+        ),
+        buildOccurrence(
+          id: 'ringing',
+        ).copyWith(status: AlarmOccurrenceStatus.ringing, firedAt: now),
+        buildOccurrence(id: 'dismissed').copyWith(
+          status: AlarmOccurrenceStatus.dismissed,
+          firedAt: now,
+          dismissedAt: now,
+        ),
+        buildOccurrence(
+          id: 'still-scheduled-natively-reported',
+          platformAlarmId: 'native-unreported',
+        ),
+        buildOccurrence(id: 'at-boundary', day: boundary),
+        buildOccurrence(id: 'day-before-boundary', day: boundary.addDays(-1)),
+      ]);
+
+      await prune();
+
+      expect(await remainingIds(), {
+        AlarmOccurrenceStatus.userDisablePending.name,
+        AlarmOccurrenceStatus.userEnablePending.name,
+        AlarmOccurrenceStatus.unknownPersisted.name,
+        'at-boundary',
+      });
+    });
+
+    test('keeps rows the platform or a plan still needs', () async {
+      await repository.saveWakePlan(buildPlan());
+      await repository.saveWakePlan(buildPlan(id: 'plan-2'));
+      await repository.saveAlarmOccurrences([
+        buildOccurrence(id: 'held-by-occurrence'),
+        buildOccurrence(
+          id: 'held-by-reservation',
+          reservationId: 'reservation-held',
+        ),
+        buildOccurrence(id: 'held-by-platform', platformAlarmId: 'native-held'),
+        buildOccurrence(id: 'held-by-plan', wakePlanId: 'plan-2'),
+        buildOccurrence(id: 'dismissing', platformAlarmId: 'native-dismissing'),
+        buildOccurrence(id: 'finished'),
+      ]);
+      await repository.prepareAlarmOccurrenceDismissal(
+        occurrenceId: 'dismissing',
+        expectedPlatformAlarmId: 'native-dismissing',
+        requestedAt: now,
+      );
+
+      await prune(
+        keepOccurrenceIds: {'held-by-occurrence'},
+        keepReservationIds: {'reservation-held'},
+        keepPlatformAlarmIds: {'native-held'},
+        keepWakePlanIds: {'plan-2'},
+      );
+
+      expect(await remainingIds(), {
+        'held-by-occurrence',
+        'held-by-reservation',
+        'held-by-platform',
+        'held-by-plan',
+        'dismissing',
+      });
+    });
+
+    test('keeps a row that cannot be read', () async {
+      await repository.saveWakePlan(buildPlan());
+      await repository.saveAlarmOccurrences([buildOccurrence(id: 'corrupt')]);
+      await database
+          .update(database.alarmOccurrenceRows)
+          .write(
+            const AlarmOccurrenceRowsCompanion(scheduledAtMinutes: Value(-1)),
+          );
+
+      await prune();
+
+      expect(await remainingIds(), {'corrupt'});
+    });
+  });
+
   group('occurrence exceptions', () {
     test('round-trips repeat rule until', () async {
       final plan = buildPlan(
