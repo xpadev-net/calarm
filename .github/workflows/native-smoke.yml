@@ -727,17 +727,44 @@ jobs:
             status="BLOCKED"
             reason="Closest hosted iOS simulator runtime was ${runtime_version}, below iOS 26; platform-channel unavailable paths were smoke-tested only."
           fi
-          set +e
-          run_with_timeout 900 bash -o pipefail -c \
-            'flutter test integration_test/native_alarm_smoke_test.dart -d "$1" --dart-define=CALARM_NATIVE_SMOKE_PLATFORM=ios --dart-define=CALARM_NATIVE_SMOKE_EVIDENCE_LABEL="$2" --timeout 5m 2>&1 | tee "$3"' \
-            bash "${device_id}" "${status}" "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test.log"
-          smoke_status="$?"
-          set -e
-          xcrun simctl spawn "${device_id}" log show --style compact --last 15m \
-            --predicate 'process == "Runner" OR eventMessage CONTAINS "dev.xpa.calarm"' \
-            > "${SMOKE_ARTIFACT_ROOT}/logs/ios-simctl-log-show.log" 2>&1 || true
-          xcrun simctl io "${device_id}" screenshot "${SMOKE_ARTIFACT_ROOT}/logs/ios-screenshot.png" \
-            > "${SMOKE_ARTIFACT_ROOT}/logs/ios-screenshot.log" 2>&1 || true
+          # Every simctl call here may face a hung simulator, so each one is bounded.
+          collect_smoke_diagnostics() {
+            local suffix="$1"
+            run_with_timeout 300 xcrun simctl spawn "${device_id}" log show --style compact --last 15m \
+              --predicate 'process == "Runner" OR eventMessage CONTAINS "dev.xpa.calarm"' \
+              > "${SMOKE_ARTIFACT_ROOT}/logs/ios-simctl-log-show${suffix}.log" 2>&1 || true
+            run_with_timeout 60 xcrun simctl io "${device_id}" screenshot "${SMOKE_ARTIFACT_ROOT}/logs/ios-screenshot${suffix}.png" \
+              > "${SMOKE_ARTIFACT_ROOT}/logs/ios-screenshot${suffix}.log" 2>&1 || true
+          }
+
+          # The hosted simulator occasionally hangs, so a timeout is retried once.
+          retry_note=""
+          for attempt in 1 2; do
+            set +e
+            run_with_timeout 900 bash -o pipefail -c \
+              'flutter test integration_test/native_alarm_smoke_test.dart -d "$1" --dart-define=CALARM_NATIVE_SMOKE_PLATFORM=ios --dart-define=CALARM_NATIVE_SMOKE_EVIDENCE_LABEL="$2" --timeout 5m 2>&1 | tee "$3"' \
+              bash "${device_id}" "${status}" "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test.log"
+            smoke_status="$?"
+            set -e
+            if [[ "${smoke_status}" -ne 124 || "${attempt}" -eq 2 ]]; then
+              break
+            fi
+            echo "::warning::iOS MethodChannel smoke test timed out; erasing the simulator and retrying once."
+            retry_note=" The first attempt timed out."
+            collect_smoke_diagnostics "-attempt1"
+            cp "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test.log" \
+              "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test-attempt1.log"
+            # Erase so that alarms and reservations left by the first attempt cannot fail the retry.
+            run_with_timeout 120 xcrun simctl shutdown "${device_id}" || true
+            if ! { run_with_timeout 120 xcrun simctl erase "${device_id}" &&
+              run_with_timeout 300 xcrun simctl bootstatus "${device_id}" -b; }; then
+              retry_note=" The first attempt timed out and was not retried because erasing or booting the simulator failed."
+              break
+            fi
+            retry_note=" The first attempt timed out and was retried."
+          done
+          reason="${reason}${retry_note}"
+          collect_smoke_diagnostics ""
           smoke_outcome="$(grep -E 'CALARM_NATIVE_SMOKE_OUTCOME=' "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test.log" | tail -n 1 | cut -d= -f2 || true)"
           evidence="artifacts/native-smoke/logs/ios-native-smoke-test.log"
 
@@ -745,7 +772,7 @@ jobs:
             status="BLOCKED"
             if [[ "${smoke_status}" -eq 124 ]]; then
               echo "CALARM_NATIVE_SMOKE_OUTCOME=BLOCKED" >> "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test.log"
-              smoke_reason="Building or running the MethodChannel smoke test timed out on the hosted simulator; runtime evidence is BLOCKED, but the simulator timeout is not real-device approval evidence."
+              smoke_reason="Building or running the MethodChannel smoke test timed out on the hosted simulator. The CI gate failed."
             else
               smoke_reason="Building or running the MethodChannel smoke test failed; see artifacts/native-smoke/logs/ios-native-smoke-test.log"
             fi
@@ -767,11 +794,7 @@ jobs:
             echo "- evidence: ${evidence}"
           } > "${SMOKE_ARTIFACT_ROOT}/summary/ios-summary.md"
 
-          # A timeout counts as BLOCKED evidence only once the app has been built.
-          if [[ "${smoke_status}" -eq 124 ]] && ! grep -q "Xcode build done" "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test.log"; then
-            exit "${smoke_status}"
-          fi
-          if [[ "${smoke_status}" -ne 0 && "${smoke_status}" -ne 124 ]]; then
+          if [[ "${smoke_status}" -ne 0 ]]; then
             exit "${smoke_status}"
           fi
 
