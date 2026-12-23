@@ -3245,13 +3245,7 @@ void main() {
                   'platformAlarmId',
                   isNull,
                 )
-                .having(
-                  (occurrence) => occurrence.firedAt,
-                  'firedAt',
-                  scenario.name == 'missed-after-window'
-                      ? scenario.deliveredAt
-                      : null,
-                ),
+                .having((occurrence) => occurrence.firedAt, 'firedAt', isNull),
             reason: scenario.name,
           );
 
