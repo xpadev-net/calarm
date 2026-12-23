@@ -370,6 +370,8 @@ jobs:
             exit 0
           fi
 
+          # Start adb first so that the emulator can register with it and both use the same adb key.
+          adb start-server > "${SMOKE_ARTIFACT_ROOT}/logs/android-adb-server.log" 2>&1 || true
           "${emulator}" -avd "calarm-api-${api}" \
             -no-window \
             -no-audio \
@@ -388,15 +390,16 @@ jobs:
             exit 1
           fi
 
-          if ! timeout 180 adb wait-for-device; then
+          if ! timeout 300 adb wait-for-device; then
+            adb devices -l >> "${SMOKE_ARTIFACT_ROOT}/logs/android-adb-server.log" 2>&1 || true
             echo "CALARM_NATIVE_SMOKE_OUTCOME=BLOCKED" >> "${SMOKE_ARTIFACT_ROOT}/logs/android-emulator.log"
             write_android_blocked_summary \
-              "adb did not observe a booting emulator within 180 seconds." \
+              "adb did not observe a booting emulator within 300 seconds." \
               "artifacts/native-smoke/logs/android-emulator.log"
             exit 1
           fi
           boot_completed=""
-          for _ in {1..90}; do
+          for _ in {1..150}; do
             boot_completed="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             if [[ "${boot_completed}" == "1" ]]; then
               break
