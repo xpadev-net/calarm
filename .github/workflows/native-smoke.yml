@@ -453,7 +453,8 @@ jobs:
           if-no-files-found: warn
 
   ios-simulator:
-    name: ${{ matrix.name }}
+    # Keep the name free of expressions: GitHub does not expand them for a skipped matrix job.
+    name: iOS simulator tests
     runs-on: macos-latest
     timeout-minutes: 75
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_ios }}
@@ -461,13 +462,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - suite: smoke
-            name: iOS simulator native smoke
-            artifact: ios-native-smoke
-          - suite: xctest
-            name: iOS RunnerTests
-            artifact: ios-runner-tests
+        suite: [smoke, xctest]
 
     steps:
       - name: Checkout
@@ -525,8 +520,12 @@ jobs:
             local reason="$1"
             local evidence="$2"
             local preferred_target="${3:-iOS 26+ simulator runtime}"
+            local title="iOS native smoke"
+            if [[ "${IOS_SUITE}" == "xctest" ]]; then
+              title="iOS RunnerTests"
+            fi
             {
-              echo "# iOS native smoke"
+              echo "# ${title}"
               echo
               echo "- status: BLOCKED"
               echo "- preferred target: ${preferred_target}"
@@ -712,9 +711,9 @@ jobs:
             status="BLOCKED"
             if [[ "${smoke_status}" -eq 124 ]]; then
               echo "CALARM_NATIVE_SMOKE_OUTCOME=BLOCKED" >> "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test.log"
-              smoke_reason="MethodChannel smoke test timed out on the hosted simulator; runtime evidence is BLOCKED, but the simulator timeout is not real-device approval evidence."
+              smoke_reason="Building or running the MethodChannel smoke test timed out on the hosted simulator; runtime evidence is BLOCKED, but the simulator timeout is not real-device approval evidence."
             else
-              smoke_reason="MethodChannel smoke test failed; see artifacts/native-smoke/logs/ios-native-smoke-test.log"
+              smoke_reason="Building or running the MethodChannel smoke test failed; see artifacts/native-smoke/logs/ios-native-smoke-test.log"
             fi
             reason="${reason} ${smoke_reason}"
           fi
@@ -746,6 +745,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ${{ matrix.artifact }}
+          name: ${{ matrix.suite == 'xctest' && 'ios-runner-tests' || 'ios-native-smoke' }}
           path: artifacts/native-smoke
           if-no-files-found: warn

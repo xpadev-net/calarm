@@ -83,8 +83,8 @@ Smoke steps when supported:
 - Resolve Flutter dependencies.
 - Record Xcode, simulator SDK, and simulator runtime inventory.
 - Boot the closest available simulator, preferring iOS 26+.
-- Run `integration_test/native_alarm_smoke_test.dart`, which builds the app, in the `iOS simulator native smoke` job.
-- Run the `RunnerTests` XCTest suite in the separate `iOS RunnerTests` job, in parallel with the smoke job; XCTest failure or timeout fails that job.
+- Run `integration_test/native_alarm_smoke_test.dart`, which builds the app, in the `iOS simulator tests (smoke)` job.
+- Run the `RunnerTests` XCTest suite in the separate `iOS simulator tests (xctest)` job, in parallel with the smoke job; XCTest failure or timeout fails that job.
 - Parse the machine-readable smoke outcome from the test log and keep the summary `BLOCKED` unless schedule, cancel, test-alarm, and cleanup cancel semantics all succeed.
 - Treat hosted simulator permission-missing paths and runtime smoke timeouts as bounded `BLOCKED` evidence instead of failing the workflow after the simulator build has already passed. A timeout before the build finishes fails CI. Ordinary non-timeout test failures still fail CI. This preserves build and log evidence while keeping the iOS 26+ real-device runtime gate blocked.
 - Upload Flutter logs, `simctl` logs, app log entries, and a screenshot when available.
