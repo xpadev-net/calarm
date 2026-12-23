@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -27,18 +29,71 @@ final alarmRingingControllerProvider = FutureProvider<AlarmRingingController>((
   );
 });
 
-final alarmRingingSnapshotProvider = FutureProvider<AlarmRingingSnapshot?>((
-  ref,
-) async {
-  final controller = await ref.watch(alarmRingingControllerProvider.future);
-  return controller.loadCurrentRinging();
-});
+// Disposed with the panel, so that reopening it never shows an old state.
+final alarmRingingSnapshotProvider =
+    FutureProvider.autoDispose<AlarmRingingSnapshot?>((ref) async {
+      final controller = await ref.watch(alarmRingingControllerProvider.future);
+      return controller.loadCurrentRinging();
+    });
 
-class AlarmRingingPlaceholder extends ConsumerWidget {
+class AlarmRingingPlaceholder extends ConsumerStatefulWidget {
   const AlarmRingingPlaceholder({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AlarmRingingPlaceholder> createState() =>
+      _AlarmRingingPlaceholderState();
+}
+
+class _AlarmRingingPlaceholderState
+    extends ConsumerState<AlarmRingingPlaceholder>
+    with WidgetsBindingObserver {
+  // The native side does not push alarms starting or stopping, so read them
+  // again while the panel is shown.
+  static const _refreshInterval = Duration(seconds: 3);
+
+  Timer? _refreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state == null || state == AppLifecycleState.resumed) {
+      _startRefreshing();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+      _startRefreshing();
+    } else {
+      _refreshTimer?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _startRefreshing() {
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer.periodic(_refreshInterval, (_) => _refresh());
+  }
+
+  void _refresh() {
+    // Restarting an unfinished load could keep it from ever finishing.
+    if (!ref.read(alarmRingingSnapshotProvider).isLoading) {
+      ref.invalidate(alarmRingingSnapshotProvider);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final snapshot = ref.watch(alarmRingingSnapshotProvider);
     return snapshot.when(
       data: (snapshot) {
@@ -46,6 +101,8 @@ class AlarmRingingPlaceholder extends ConsumerWidget {
           return const AlarmRingingEmptyState();
         }
         return AlarmRingingScreen(
+          // A stop error belongs to the alarm it happened on.
+          key: ValueKey(snapshot.currentOccurrence.id),
           snapshot: snapshot,
           now: ref.watch(alarmRingingClockProvider)(),
           onStop: () async {

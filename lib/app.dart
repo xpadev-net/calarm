@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -45,17 +46,23 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
   Set<CalendarDay>? _pendingReconciliationHolidays;
   Future<void> _reconciliationTail = Future<void>.value();
   Timer? _holidayReconciliationRetryTimer;
+  // A ValueNotifier rather than setState: rebuilding this widget would queue
+  // another holiday pass right after a failed one.
+  final _scheduleSyncFailed = ValueNotifier<bool>(false);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ref.read(wakePlanMutationCoordinatorProvider).onPlanChanged =
+        _recheckScheduleSync;
   }
 
   @override
   void dispose() {
     _disposed = true;
     _holidayReconciliationRetryTimer?.cancel();
+    _scheduleSyncFailed.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -111,7 +118,27 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
       return;
     }
     _lastQueuedCapabilityRevision = health.capabilityRevision;
-    _reconciliationTail = _reconciliationTail.then((_) => _runReconciliation());
+    unawaited(_appendReconciliation());
+  }
+
+  Future<void> _appendReconciliation() {
+    return _reconciliationTail = _reconciliationTail.then(
+      (_) => _runReconciliation(),
+    );
+  }
+
+  /// The change may have fixed or removed what the warning is about, which
+  /// only another pass can tell.
+  void _recheckScheduleSync() {
+    if (_disposed) {
+      return;
+    }
+    // Checked in turn, after any earlier pass has reported.
+    _reconciliationTail = _reconciliationTail.then((_) async {
+      if (!_disposed && _scheduleSyncFailed.value) {
+        await _runReconciliation();
+      }
+    });
   }
 
   /// Reconciliation only ever reads the *current* holiday set when it
@@ -167,6 +194,9 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
     });
   }
 
+  /// Returns whether the pass ran to the end. Plans it could not register are
+  /// reported through [_scheduleSyncFailed] and retried on the next resume or
+  /// from the warning.
   Future<bool> _runReconciliation() async {
     if (_disposed) {
       return false;
@@ -176,11 +206,15 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
       if (_disposed) {
         return false;
       }
-      await service.reconcileSchedules();
+      final results = await service.reconcileSchedules();
+      if (!_disposed) {
+        _scheduleSyncFailed.value = results.any((result) => !result.isSuccess);
+      }
       return true;
     } catch (error) {
       if (!_disposed) {
         debugPrint('Could not reconcile wake plans: $error');
+        _scheduleSyncFailed.value = true;
       }
       return false;
     }
@@ -224,7 +258,10 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
         child: child,
       ),
       home: showHome
-          ? const CalarmHomePage()
+          ? CalarmHomePage(
+              scheduleSyncFailed: _scheduleSyncFailed,
+              onRetryScheduleSync: _appendReconciliation,
+            )
           : AlarmPermissionGate(
               state: alarmHealth.hasError ? null : health,
               onRequestPermission: () =>
@@ -243,7 +280,14 @@ bool _setEquals(Set<CalendarDay>? a, Set<CalendarDay> b) {
 }
 
 class CalarmHomePage extends StatefulWidget {
-  const CalarmHomePage({super.key});
+  const CalarmHomePage({
+    required this.scheduleSyncFailed,
+    required this.onRetryScheduleSync,
+    super.key,
+  });
+
+  final ValueListenable<bool> scheduleSyncFailed;
+  final Future<void> Function() onRetryScheduleSync;
 
   @override
   State<CalarmHomePage> createState() => _CalarmHomePageState();
@@ -330,15 +374,68 @@ class _CalarmHomePageState extends State<CalarmHomePage> {
       ),
       body: SafeArea(
         bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-          child: WeekCalendarPlaceholder(
-            visibleDays: _visibleDays,
-            onDraftActiveChanged: _setDraftActive,
-            bottomPadding: systemBottomInset,
-          ),
+        child: Column(
+          children: [
+            ValueListenableBuilder<bool>(
+              valueListenable: widget.scheduleSyncFailed,
+              builder: (context, failed, _) => failed
+                  ? _ScheduleSyncWarning(onRetry: widget.onRetryScheduleSync)
+                  : const SizedBox.shrink(),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                child: WeekCalendarPlaceholder(
+                  visibleDays: _visibleDays,
+                  onDraftActiveChanged: _setDraftActive,
+                  bottomPadding: systemBottomInset,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+}
+
+class _ScheduleSyncWarning extends StatefulWidget {
+  const _ScheduleSyncWarning({required this.onRetry});
+
+  final Future<void> Function() onRetry;
+
+  @override
+  State<_ScheduleSyncWarning> createState() => _ScheduleSyncWarningState();
+}
+
+class _ScheduleSyncWarningState extends State<_ScheduleSyncWarning> {
+  bool _retrying = false;
+
+  Future<void> _retry() async {
+    setState(() {
+      _retrying = true;
+    });
+    await widget.onRetry();
+    if (mounted) {
+      setState(() {
+        _retrying = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return MaterialBanner(
+      backgroundColor: colorScheme.errorContainer,
+      contentTextStyle: TextStyle(color: colorScheme.onErrorContainer),
+      content: const Text('Some alarms could not be registered.'),
+      actions: [
+        TextButton(
+          onPressed: _retrying ? null : _retry,
+          child: const Text('Retry'),
+        ),
+      ],
     );
   }
 }

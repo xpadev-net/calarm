@@ -1416,6 +1416,58 @@ void main() {
       },
     );
 
+    test('an alarm still ringing natively is not marked missed', () async {
+      final eventNow = DateTime(2026, 7, 6, 7, 10);
+      final plan = buildPlan();
+      final occurrence = buildOccurrence(
+        id: 'late',
+        time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 45),
+        platformAlarmId: 'native-late',
+      );
+      final store = _LoggingWakePlanServiceStore(currentPlan: plan)
+        ..wakePlans = [plan]
+        ..storedOccurrences = [occurrence];
+      final gateway = FakeNativeAlarmGateway()
+        ..inventoryRows.add(
+          NativeAlarmInventoryRow(
+            reservationId: occurrence.reservationId,
+            occurrenceId: occurrence.id,
+            wakePlanId: occurrence.wakePlanId,
+            platformAlarmId: 'native-late',
+            status: NativeAlarmReservationStatus.ringing,
+          ),
+        )
+        ..pendingAlarmEvents.add(
+          NativeAlarmEvent(
+            eventId: 'delivered-late',
+            platformAlarmId: 'native-late',
+            type: NativeAlarmEventType.delivered,
+            timestamp: eventNow.subtract(const Duration(minutes: 25)),
+          ),
+        );
+      Future<void> reconcile() => service(
+        store: store,
+        gateway: gateway,
+        clockNow: eventNow,
+      ).reconcileSchedules();
+
+      // The late event is applied first, then the stored row is checked again.
+      await reconcile();
+      await reconcile();
+      expect(
+        store.storedOccurrences.single.status,
+        AlarmOccurrenceStatus.ringing,
+      );
+      expect(gateway.cancelledOccurrences, isEmpty);
+
+      gateway.inventoryRows.clear();
+      await reconcile();
+      expect(
+        store.storedOccurrences.single.status,
+        AlarmOccurrenceStatus.missed,
+      );
+    });
+
     test(
       'leaves unmatched and corrupt native events durable and unapplied',
       () async {
@@ -3184,22 +3236,16 @@ void main() {
                 .having(
                   (occurrence) => occurrence.status,
                   'status',
-                  scenario.name == 'missed-after-window'
-                      ? AlarmOccurrenceStatus.missed
-                      : AlarmOccurrenceStatus.cancelled,
+                  // Still ringing past the window, so it was not missed: the
+                  // edit retired it.
+                  AlarmOccurrenceStatus.cancelled,
                 )
                 .having(
                   (occurrence) => occurrence.platformAlarmId,
                   'platformAlarmId',
                   isNull,
                 )
-                .having(
-                  (occurrence) => occurrence.firedAt,
-                  'firedAt',
-                  scenario.name == 'missed-after-window'
-                      ? scenario.deliveredAt
-                      : null,
-                ),
+                .having((occurrence) => occurrence.firedAt, 'firedAt', isNull),
             reason: scenario.name,
           );
 
@@ -3535,6 +3581,50 @@ void main() {
         }
       },
     );
+
+    test('expired one-time history that still rings is not missed', () async {
+      final eventNow = DateTime(2026, 7, 6, 8);
+      final occurrence = buildOccurrence(
+        id: 'expired-ringing',
+        platformAlarmId: 'native-ringing',
+      );
+      final database = WakePlanDatabase(NativeDatabase.memory());
+      final repository = WakePlanRepository(database);
+      final gateway = _CountingInventoryGateway()
+        ..inventoryRows.add(
+          NativeAlarmInventoryRow(
+            reservationId: occurrence.id,
+            occurrenceId: occurrence.id,
+            wakePlanId: occurrence.wakePlanId,
+            platformAlarmId: 'native-ringing',
+            status: NativeAlarmReservationStatus.ringing,
+          ),
+        )
+        ..pendingAlarmEvents.add(
+          NativeAlarmEvent(
+            eventId: 'delivered-ringing',
+            platformAlarmId: 'native-ringing',
+            type: NativeAlarmEventType.delivered,
+            timestamp: eventNow.subtract(const Duration(minutes: 50)),
+          ),
+        );
+      try {
+        await repository.saveWakePlan(buildPlan());
+        await repository.saveAlarmOccurrences([occurrence]);
+
+        await WakePlanService(
+          repository: repository,
+          nativeAlarmGateway: gateway,
+          coordinator: WakePlanMutationCoordinator(),
+          clock: () => eventNow,
+        ).reconcileSchedules();
+
+        final persisted = await repository.fetchAlarmOccurrence(occurrence.id);
+        expect(persisted!.status, AlarmOccurrenceStatus.ringing);
+      } finally {
+        await database.close();
+      }
+    });
 
     test('per-plan prewrite failure continues with later plans', () async {
       final secondPlan = buildPlan(
