@@ -27,6 +27,8 @@ internal object AndroidAlarmMutationTransaction {
     fun <T> run(block: () -> T): T = synchronized(lock) { block() }
 }
 
+private const val WINDOW_SYNC_INTERVAL = 50
+
 class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCallHandler {
     private val activity = context as? Activity
     private val appContext = context.applicationContext
@@ -256,7 +258,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
 
     private fun scheduleOccurrences(arguments: Map<*, *>): Map<String, Any?> {
         val rows = arguments["occurrences"] as? List<*> ?: emptyList<Any?>()
-        val results = rows.map { row ->
+        val results = rows.mapIndexed { index, row ->
             val map = row as? Map<*, *>
             val request = AlarmRequest.fromScheduleMap(map)
             if (request == null) {
@@ -281,9 +283,12 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                     invalidReservationGeneration,
                 )
             } else {
-                schedule(request)
+                // Syncing reads every alarm, so a batch does it only now and then, often
+                // enough that what it registers stays below the system limit.
+                schedule(request, sync = (index + 1) % WINDOW_SYNC_INTERVAL == 0)
             }
         }
+        syncArmedAlarms(appContext, appContext)
         return mutableResponse("occurrences" to results)
     }
 
@@ -322,9 +327,9 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
         }
     }
 
-    private fun schedule(request: AlarmRequest): Map<String, Any?> =
+    private fun schedule(request: AlarmRequest, sync: Boolean = true): Map<String, Any?> =
         AndroidAlarmMutationTransaction.run {
-            scheduleLocked(request).also { syncArmedAlarms(appContext, appContext) }
+            scheduleLocked(request).also { if (sync) syncArmedAlarms(appContext, appContext) }
         }
 
     private fun scheduleLocked(request: AlarmRequest): Map<String, Any?> {
