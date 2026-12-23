@@ -2058,8 +2058,12 @@ class WakePlanService {
       if (previous == null) {
         return _vacatedRow(row, now);
       }
-      // Registered since the move, so the generation is no longer unused.
-      if (previous.hasUnusedGeneration && !row.hasUnusedGeneration) {
+      // Registered since the move, so the generation is no longer unused. A
+      // registration that failed leaves iOS without it.
+      final wasRegistered =
+          row.status == AlarmOccurrenceStatus.cancelled ||
+          row.platformAlarmId != null;
+      if (previous.hasUnusedGeneration && wasRegistered) {
         return previous.copyWith(
           status: previous.isUserDisabled
               ? AlarmOccurrenceStatus.userDisabled

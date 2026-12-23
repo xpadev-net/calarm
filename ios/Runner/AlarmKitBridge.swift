@@ -1257,6 +1257,9 @@ final class AlarmKitBridge {
           pendingEntryCreated: pendingEntryCreated
         )
         : .uncertain
+      if cleanup == .nativeAbsent {
+        restoreReservationAuthority(priorAuthority, reservationId: request.reservationId)
+      }
       return ScheduleRow(
         status: "failure",
         platformAlarmId: cleanup == .nativePresent
