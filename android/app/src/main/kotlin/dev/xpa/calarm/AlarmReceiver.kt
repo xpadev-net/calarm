@@ -39,16 +39,19 @@ class AlarmReceiver : BroadcastReceiver() {
                     recovery.message,
             )
         }
-        val store = AlarmStore(context)
-        val request = store.get(platformAlarmId)
-        if (request == null) return
-        if (
-            request.platformAlarmId != platformAlarmId ||
-            !request.hasCanonicalPlatformAlarmId()
-        ) return
-        if (request.state == AlarmState.RINGING) return
-        if (!store.markRinging(platformAlarmId)) return
-        deliverAlreadyRingingAlarm(context, store, request)
+        // A cancel cannot remove the alarm between it being marked and delivered.
+        AndroidAlarmMutationTransaction.run {
+            val store = AlarmStore(context)
+            val request = store.get(platformAlarmId)
+            if (request == null) return@run
+            if (
+                request.platformAlarmId != platformAlarmId ||
+                !request.hasCanonicalPlatformAlarmId()
+            ) return@run
+            if (request.state == AlarmState.RINGING) return@run
+            if (!store.markRinging(platformAlarmId)) return@run
+            deliverAlreadyRingingAlarm(context, store, request)
+        }
     }
 
     /**

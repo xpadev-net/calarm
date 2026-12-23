@@ -1049,10 +1049,8 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
         }
     }
 
-    private fun cancel(arguments: Map<*, *>): Map<String, Any?> =
-        AndroidAlarmMutationTransaction.run { cancelLocked(arguments) }
-
-    private fun cancelLocked(arguments: Map<*, *>): Map<String, Any?> {
+    // Locked per alarm, so that one firing during a large batch is not held up.
+    private fun cancel(arguments: Map<*, *>): Map<String, Any?> {
         val rows = arguments["alarms"] as? List<*> ?: emptyList<Any?>()
         val results = rows.map { row ->
             val map = row as? Map<*, *>
@@ -1072,7 +1070,9 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                 else -> -1L
             }
             val platformAlarmId = map?.get("platformAlarmId") as? String ?: ""
-            cancelOne(occurrenceId, reservationId, reservationGeneration, platformAlarmId)
+            AndroidAlarmMutationTransaction.run {
+                cancelOne(occurrenceId, reservationId, reservationGeneration, platformAlarmId)
+            }
         }
         return mutableResponse("alarms" to results)
     }
