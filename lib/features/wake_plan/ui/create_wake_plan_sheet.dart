@@ -66,37 +66,24 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
   DateTime get _currentNow => widget.clock?.call() ?? DateTime.now();
 
   /// Whether an edited plan keeps its own zone and time. A new time of day makes
-  /// it adopt the device zone, and so does turning a one-time plan into a
-  /// repeating one, whose dates are all new. Changing only the days of a series
-  /// does not, so that no instant moves.
+  /// it adopt the device zone, and so does switching between one-time and
+  /// repeating, which changes the dates it rings on. Changing only the days of a
+  /// series does not, so that no instant moves.
   bool get _keepsPlanZone =>
       widget.existingWakePlan?.timeZoneId != null &&
       _targetTime == _initialTargetTime &&
-      (_initialOption != _RepeatOption.oneTime ||
-          _repeatOption == _RepeatOption.oneTime);
+      (_initialOption == _RepeatOption.oneTime) ==
+          (_repeatOption == _RepeatOption.oneTime);
 
   /// The rule to store when [_keepsPlanZone]: the days chosen as the device
   /// shows them, named as the plan zone does.
   RepeatRule _planZoneRepeatRule() {
-    if (_repeatOption == _initialOption &&
-        _setEquals(_selectedWeekdays, _initialSelectedWeekdays)) {
+    if (_repeatOption == _RepeatOption.oneTime ||
+        _repeatOption == _initialOption &&
+            _setEquals(_selectedWeekdays, _initialSelectedWeekdays)) {
       return widget.existingWakePlan!.repeatRule;
     }
-    if (_repeatOption == _RepeatOption.oneTime) {
-      return RepeatRule.oneTime(_planDayShownOn(_targetDay));
-    }
     return _buildRepeatRule().shiftedBy(-_deviceDayShift);
-  }
-
-  /// The plan day whose target the device shows on [deviceDay]. The offset of a
-  /// single date can differ from [_deviceDayShift] around a DST transition.
-  CalendarDay _planDayShownOn(CalendarDay deviceDay) {
-    final plan = widget.existingWakePlan!;
-    final guess = deviceDay.addDays(-_deviceDayShift);
-    return [guess, guess.addDays(-1), guess.addDays(1)].firstWhere(
-      (day) => plan.deviceWallClock(day).day == deviceDay,
-      orElse: () => guess,
-    );
   }
 
   bool get _canProduceFutureSchedule {

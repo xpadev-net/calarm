@@ -584,6 +584,63 @@ void main() {
     expect(saved.single.repeatRule.weekdays, Weekday.values.toSet());
   });
 
+  testWidgets('making a series one-time adopts the device zone and time', (
+    tester,
+  ) async {
+    const planZone = 'Pacific/Kiritimati';
+    final deviceTarget = DateTime(2026, 7, 6, 23, 30);
+    final planTarget = dateMinuteInZone(deviceTarget, planZone);
+    final saved = <WakePlan>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CreateWakePlanSheet(
+            initialTarget: WeekCalendarTapTarget(
+              day: CalendarDay.fromDateTime(deviceTarget),
+              time: planTarget.time,
+            ),
+            now: DateTime(2026, 7, 5, 12),
+            clock: () => DateTime(2026, 7, 5, 12),
+            defaults: AppSettings.initial(),
+            existingWakePlans: const [],
+            existingWakePlan:
+                _plan(
+                  id: 'plan-1',
+                  targetDay: planTarget.day,
+                  targetTime: planTarget.time,
+                ).copyWith(
+                  timeZoneId: planZone,
+                  repeatRule: RepeatRule.weekly(Weekday.values.toSet()),
+                ),
+            onSave: (plan) {
+              saved.add(plan);
+              return Future.value(_failureResult());
+            },
+          ),
+        ),
+      ),
+    );
+
+    await tester.ensureVisible(find.text('Daily'));
+    await tester.tap(find.text('Daily'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No repeat').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(saved.single.timeZoneId, deviceTimeZoneRequest);
+    expect(
+      saved.single.targetTime,
+      TimeOfDayMinutes.fromHourMinute(hour: 23, minute: 30),
+    );
+    expect(
+      saved.single.repeatRule,
+      RepeatRule.oneTime(CalendarDay.fromDateTime(deviceTarget)),
+    );
+  });
+
   testWidgets('ignores a delayed save completion after disposal', (
     tester,
   ) async {
