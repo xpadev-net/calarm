@@ -61,6 +61,9 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
 
     fun register(binaryMessenger: BinaryMessenger) {
         ensureAlarmNotificationChannel()
+        // Android drops a package's alarms when it is force-stopped, while the
+        // mirror still lists them, so nothing else would register them again.
+        AlarmRestore.restore(appContext)
         MethodChannel(binaryMessenger, CHANNEL_NAME).setMethodCallHandler(this)
     }
 
