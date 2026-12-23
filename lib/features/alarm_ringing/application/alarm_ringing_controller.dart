@@ -237,11 +237,12 @@ class AlarmRingingController {
         occurrence.status != AlarmOccurrenceStatus.ringing) {
       return false;
     }
-    // The platform may deliver late, after the due window has passed.
-    if (native.ringing.contains(occurrence.platformAlarmId)) {
-      return true;
+    // A stop may arrive after the inventory was read, so it wins.
+    if (native.stopped.contains(occurrence.platformAlarmId)) {
+      return false;
     }
-    return !native.stopped.contains(occurrence.platformAlarmId) &&
+    // The platform may deliver late, after the due window has passed.
+    return native.ringing.contains(occurrence.platformAlarmId) ||
         _isWithinCurrentDueWindow(occurrence, now, timeZoneId);
   }
 

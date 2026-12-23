@@ -1104,7 +1104,9 @@ class WakePlanService {
           snapshot.corruptOccurrenceIds.contains(occurrence.id) ||
           snapshot.corruptPlanIds.contains(occurrence.wakePlanId) ||
           snapshot.corruptOccurrenceWakePlanIds.contains(occurrence.wakePlanId);
+      // Without the whole inventory it is unknown whether it still rings.
       if (!isCorrupt &&
+          inventory?.isAuthoritative == true &&
           occurrence.status == AlarmOccurrenceStatus.ringing &&
           !ringingPlatformAlarmIds.contains(occurrence.platformAlarmId) &&
           firedAt != null &&
