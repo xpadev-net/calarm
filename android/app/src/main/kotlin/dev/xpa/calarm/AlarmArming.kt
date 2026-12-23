@@ -1,12 +1,17 @@
 package dev.xpa.calarm
 
 import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
 
 /** Whether AlarmManager refused because the app holds as many alarms as Android allows. */
 internal fun Throwable.isAlarmLimit(): Boolean =
     this is IllegalStateException &&
         message?.contains("Maximum limit of concurrent alarms") == true
+
+/** Replaced by tests, because Robolectric does not enforce the alarm limit. */
+internal var setAlarmClock: (AlarmManager, AlarmManager.AlarmClockInfo, PendingIntent) -> Unit =
+    { alarmManager, info, receiver -> alarmManager.setAlarmClock(info, receiver) }
 
 /**
  * Registers [request] with AlarmManager. Android counts the limit before it replaces an
@@ -19,10 +24,10 @@ internal fun armAlarmClock(context: Context, alarmManager: AlarmManager, request
         AlarmIntents.showIntent(context, request.platformAlarmId),
     )
     try {
-        alarmManager.setAlarmClock(info, receiver)
+        setAlarmClock(alarmManager, info, receiver)
     } catch (error: IllegalStateException) {
         if (!error.isAlarmLimit()) throw error
         alarmManager.cancel(receiver)
-        alarmManager.setAlarmClock(info, receiver)
+        setAlarmClock(alarmManager, info, receiver)
     }
 }

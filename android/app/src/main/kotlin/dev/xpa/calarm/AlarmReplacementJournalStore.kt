@@ -244,10 +244,11 @@ internal object AndroidAlarmReplacementRecovery {
             )
         }
         try {
+            // The loser goes first: at the alarm limit it may hold the only slot.
+            cancel(appContext, alarmManager, loser.platformAlarmId)
             if (winner.platformAlarmId != admittingPlatformAlarmId) {
                 armAlarmClock(appContext, alarmManager, winner)
             }
-            cancel(appContext, alarmManager, loser.platformAlarmId)
         } catch (error: RuntimeException) {
             return@transaction AlarmReplacementRecoveryResult(
                 isSuccess = false,

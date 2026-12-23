@@ -18,6 +18,8 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import org.json.JSONException
 
 internal object AndroidAlarmMutationTransaction {
@@ -63,11 +65,19 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
         beforeAlarmManagerMutation = hook
     }
 
-    fun register(binaryMessenger: BinaryMessenger) {
+    /** Returns the thread restoring the alarms. */
+    fun register(binaryMessenger: BinaryMessenger): Thread {
         ensureAlarmNotificationChannel()
         // Android drops a package's alarms when it is force-stopped, while the
         // mirror still lists them, so nothing else would register them again.
-        AlarmRestore.restore(appContext)
+        val restored = CountDownLatch(1)
+        val restore = thread(name = "calarm-alarm-restore") {
+            try {
+                AlarmRestore.restore(appContext)
+            } finally {
+                restored.countDown()
+            }
+        }
         // Registering weeks of alarms reads and writes the mirror once per alarm,
         // which would freeze the UI on the main thread.
         val channel = MethodChannel(
@@ -77,6 +87,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
             binaryMessenger.makeBackgroundTaskQueue(),
         )
         channel.setMethodCallHandler { call, result ->
+            restored.await()
             if (call.method == "requestPermissionIfNeeded") {
                 // Its state and the Activity belong to the main thread.
                 Handler(Looper.getMainLooper()).post { onMethodCall(call, result) }
@@ -84,6 +95,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                 onMethodCall(call, result)
             }
         }
+        return restore
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -695,6 +707,9 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
             platformAlarmIdOverride = platformAlarmId,
             state = AlarmState.SCHEDULED,
         )
+        // Stored but not armed until the new alarm is saved; it returns otherwise.
+        var displaced: AlarmRequest? = null
+        var committed = false
         return try {
             if (!activationCleanupStore.save(persisted)) {
                 return scheduleFailure(
@@ -706,7 +721,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                     request.reservationGeneration,
                 )
             }
-            if (!armKeepingNearest(persisted, arm)) {
+            if (!armKeepingNearest(persisted, arm) { displaced = it }) {
                 // Nothing was registered, so the generation is not retired and the
                 // app may try it again once there is room.
                 val cleared = activationCleanupStore.clear()
@@ -756,6 +771,12 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                     request.reservationId,
                     request.reservationGeneration,
                 )
+            }
+            committed = true
+            displaced?.let {
+                if (!store.remove(it.platformAlarmId)) {
+                    Log.e(TAG, "Failed to retire a displaced native alarm.")
+                }
             }
             if (!activationCleanupStore.clear()) {
                 return scheduleFailure(
@@ -807,15 +828,32 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                 request.reservationId,
                 request.reservationGeneration,
             )
+        } finally {
+            // Runs after the cleanup above has freed the new alarm's slot.
+            if (!committed) displaced?.let(::restoreDisplaced)
+        }
+    }
+
+    private fun restoreDisplaced(request: AlarmRequest) {
+        try {
+            armAlarmClock(appContext, alarmManager, request)
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Failed to restore a displaced native alarm.", error)
         }
     }
 
     /**
      * Arms [request]. At the OS alarm count limit the nearest alarms win: the latest one
      * further ahead than this request gives up its slot, and the app registers it again
-     * when there is room. Returns false when nothing was registered because of the limit.
+     * when there is room. That alarm is handed to [onDisplaced] with its row and authority
+     * intact, for the caller to retire or restore. Returns false when the limit left
+     * [request] unregistered.
      */
-    private fun armKeepingNearest(request: AlarmRequest, arm: () -> Unit): Boolean {
+    private fun armKeepingNearest(
+        request: AlarmRequest,
+        arm: () -> Unit,
+        onDisplaced: (AlarmRequest) -> Unit,
+    ): Boolean {
         try {
             arm()
             return true
@@ -829,27 +867,15 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
             }
             .maxByOrNull { it.scheduledAtMillis }
             ?: return false
-        // Cancelled before it is retired: until the new alarm is in place the row and
-        // its authority stay, so that a crash here lets restore register it again.
         alarmManager.cancel(AlarmIntents.receiver(appContext, latest.platformAlarmId))
-        var armed = false
-        try {
+        onDisplaced(latest)
+        return try {
             arm()
-            armed = true
-            check(store.remove(latest.platformAlarmId)) {
-                "Failed to retire the displaced native alarm."
-            }
-        } catch (error: RuntimeException) {
-            if (armed) cancelReceiver(request.platformAlarmId)
-            try {
-                armAlarmClock(appContext, alarmManager, latest)
-            } catch (restoreError: RuntimeException) {
-                Log.e(TAG, "Failed to restore a displaced native alarm.", restoreError)
-            }
-            if (!armed && error.isAlarmLimit()) return false
-            throw error
+            true
+        } catch (error: IllegalStateException) {
+            if (!error.isAlarmLimit()) throw error
+            false
         }
-        return true
     }
 
     internal fun armAndPersistForTest(

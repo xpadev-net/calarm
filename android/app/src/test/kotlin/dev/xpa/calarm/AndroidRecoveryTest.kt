@@ -72,7 +72,7 @@ class AndroidRecoveryTest {
             ): BinaryMessenger.TaskQueue = object : BinaryMessenger.TaskQueue {}
         }
 
-        AndroidAlarmBridge(context).register(messenger)
+        AndroidAlarmBridge(context).register(messenger).join()
 
         assertEquals(listOf(request.platformAlarmId), scheduledAlarmIds())
     }

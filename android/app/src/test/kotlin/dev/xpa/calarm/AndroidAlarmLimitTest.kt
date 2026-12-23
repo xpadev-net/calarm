@@ -12,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +27,12 @@ import org.robolectric.shadows.ShadowAlarmManager
 class AndroidAlarmLimitTest {
     private lateinit var context: Context
     private val base = System.currentTimeMillis() + 3_600_000
+    private val realSetAlarmClock = setAlarmClock
+
+    @After
+    fun tearDown() {
+        setAlarmClock = realSetAlarmClock
+    }
 
     @Before
     fun setUp() {
@@ -92,6 +99,62 @@ class AndroidAlarmLimitTest {
     }
 
     @Test
+    fun `the displaced alarm returns when the new one cannot be saved`() {
+        val bridge = AndroidAlarmBridge(context)
+        assertEquals("success", schedule(bridge, "far", 60_000)["status"])
+
+        listOf(false to true, true to false).forEachIndexed { index, (persists, activates) ->
+            var attempts = 0
+            val result = bridge.armAndPersistForTest(
+                request = request("near-$index", 0),
+                platformAlarmId = id("near-$index"),
+                arm = {
+                    attempts += 1
+                    if (attempts == 1) throw limitError()
+                },
+                persist = { persists },
+                cancel = { true },
+                recordActive = { activates },
+            )
+
+            assertEquals("failure", result["status"])
+            assertEquals(listOf(id("far")), armedIds())
+            assertNotNull(AlarmStore(context).get(id("far")))
+            assertEquals(
+                ReservationAuthorityState.ACTIVE,
+                ReservationAuthorityStore(context).load().reservations["far"]?.state,
+            )
+        }
+    }
+
+    @Test
+    fun `recovery frees the replacement slot to restore the old alarm`() {
+        assertEquals("success", schedule(AndroidAlarmBridge(context), "slot", 0)["status"])
+        val old = AlarmStore(context).get(id("slot"))!!
+        val staged = old.copy(reservationGeneration = 1L, platformAlarmIdOverride = null)
+        val new = staged.copy(
+            platformAlarmIdOverride = AlarmRequest.replacementPlatformAlarmId(staged),
+        )
+        // The process died after the new alarm took the old one's slot.
+        assertTrue(
+            AlarmReplacementJournalStore(context).save(AlarmReplacementJournal(old, new)),
+        )
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        alarmManager.cancel(AlarmIntents.receiver(context, old.platformAlarmId))
+        armAlarmClock(context, alarmManager, new)
+        setAlarmClock = { manager, info, receiver ->
+            if (armedIds().isNotEmpty()) throw limitError()
+            realSetAlarmClock(manager, info, receiver)
+        }
+
+        val recovery = AndroidAlarmReplacementRecovery.reconcile(context, context)
+
+        assertTrue(recovery.message, recovery.isSuccess)
+        assertEquals(listOf(old.platformAlarmId), armedIds())
+        assertNull(AlarmReplacementJournalStore(context).load())
+    }
+
+    @Test
     fun `a new generation takes the slot of the one it replaces`() {
         val bridge = limitedBridge(limit = 1)
         assertEquals("success", schedule(bridge, "slot", 0)["status"])
@@ -148,6 +211,16 @@ class AndroidAlarmLimitTest {
             context.getSystemService(NotificationManager::class.java).activeNotifications.size,
         )
     }
+
+    private fun request(reservationId: String, offsetMillis: Long) = AlarmRequest(
+        occurrenceId = "occurrence-$reservationId",
+        reservationId = reservationId,
+        wakePlanId = "plan",
+        scheduledAtMillis = base + offsetMillis,
+        targetAtMillis = base + offsetMillis,
+        soundId = "default",
+        vibrationEnabled = false,
+    )
 
     private fun limitError() =
         IllegalStateException("Maximum limit of concurrent alarms 500 reached for uid: u0a1")
