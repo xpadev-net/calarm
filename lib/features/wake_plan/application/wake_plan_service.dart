@@ -138,12 +138,18 @@ class WakePlanService {
     }
   }
 
-  Future<T> _mutate<T>(Future<T> Function() operation) {
+  Future<T> _mutate<T>(
+    Future<T> Function() operation, {
+    bool changesPlans = true,
+  }) {
     return _coordinator.run(() async {
       try {
         return await operation();
       } finally {
         await _updateCoverageNotice();
+        if (changesPlans) {
+          _coordinator.onPlanChanged?.call();
+        }
       }
     });
   }
@@ -820,7 +826,7 @@ class WakePlanService {
       do {
         _reconciliationPending = false;
         try {
-          results = await _mutate(_runReconciliation);
+          results = await _mutate(_runReconciliation, changesPlans: false);
           hasError = false;
         } catch (error, stackTrace) {
           hasError = true;
@@ -1042,6 +1048,12 @@ class WakePlanService {
       }
     }
 
+    // An alarm the platform still rings has not been missed, however late.
+    final ringingPlatformAlarmIds = {
+      for (final row in inventory?.rows ?? const <NativeAlarmInventoryRow>[])
+        if (row.status == NativeAlarmReservationStatus.ringing)
+          row.platformAlarmId,
+    };
     final acknowledgedEventIds = <String>[];
     final changedOccurrenceIds = <String>{};
     for (final event in events) {
@@ -1073,6 +1085,7 @@ class WakePlanService {
         event: event,
         now: now,
         mayRing: activePlanIds.contains(occurrence.wakePlanId),
+        isRinging: ringingPlatformAlarmIds.contains(event.platformAlarmId),
       );
       if (applied == null) {
         continue;
@@ -1093,6 +1106,7 @@ class WakePlanService {
           snapshot.corruptOccurrenceWakePlanIds.contains(occurrence.wakePlanId);
       if (!isCorrupt &&
           occurrence.status == AlarmOccurrenceStatus.ringing &&
+          !ringingPlatformAlarmIds.contains(occurrence.platformAlarmId) &&
           firedAt != null &&
           firedAt.isBefore(now.subtract(nativeEventRingingWindow))) {
         occurrencesById[entry.key] = occurrence.copyWith(
@@ -1182,6 +1196,7 @@ class WakePlanService {
     required NativeAlarmEvent event,
     required DateTime now,
     required bool mayRing,
+    required bool isRinging,
   }) {
     if (event.timestamp.isAfter(now)) {
       return null;
@@ -1192,9 +1207,10 @@ class WakePlanService {
           case AlarmOccurrenceStatus.scheduled:
             final isStillCurrent =
                 mayRing &&
-                !event.timestamp.isBefore(
-                  now.subtract(nativeEventRingingWindow),
-                );
+                (isRinging ||
+                    !event.timestamp.isBefore(
+                      now.subtract(nativeEventRingingWindow),
+                    ));
             return occurrence.copyWith(
               status: isStillCurrent
                   ? AlarmOccurrenceStatus.ringing
@@ -1204,7 +1220,8 @@ class WakePlanService {
             );
           case AlarmOccurrenceStatus.ringing:
             final firedAt = occurrence.firedAt!;
-            if (!firedAt.isBefore(now.subtract(nativeEventRingingWindow))) {
+            if (isRinging ||
+                !firedAt.isBefore(now.subtract(nativeEventRingingWindow))) {
               return occurrence;
             }
             return occurrence.copyWith(

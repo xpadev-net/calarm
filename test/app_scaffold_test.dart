@@ -12,6 +12,7 @@ import 'package:calarm/features/settings/presentation/alarm_permission_gate.dart
 import 'package:calarm/features/week_calendar/presentation/week_calendar_placeholder.dart';
 import 'package:calarm/features/wake_plan/application/holiday_set_provider.dart';
 import 'package:calarm/features/wake_plan/application/wake_plan_service.dart';
+import 'package:calarm/features/wake_plan/application/wake_plan_service_providers.dart';
 import 'package:calarm/features/wake_plan/data/wake_plan_data.dart';
 import 'package:calarm/features/wake_plan/domain/wake_plan_domain.dart';
 import 'package:flutter/foundation.dart' show ValueKey;
@@ -374,6 +375,46 @@ void main() {
       expect(find.text(warning), findsNothing);
     },
   );
+
+  testWidgets('deleting the failing plan clears the warning', (tester) async {
+    final database = WakePlanDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repository = WakePlanRepository(database);
+    final gateway = FakeNativeAlarmGateway()
+      ..scheduleFailureReason = ScheduleFailureReason.nativeError;
+    final now = DateTime(2026, 7, 6, 5, 55);
+    final plan = _testPlan(now);
+    await repository.saveWakePlan(plan);
+    final coordinator = WakePlanMutationCoordinator();
+    final service = WakePlanService(
+      repository: repository,
+      nativeAlarmGateway: gateway,
+      coordinator: coordinator,
+      clock: () => now,
+      rollingScheduleDays: 2,
+    );
+    const warning = 'Some alarms could not be registered.';
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appWakePlanRepositoryProvider.overrideWith((ref) async => repository),
+          appNativeAlarmGatewayProvider.overrideWith((ref) => gateway),
+          appWakePlanServiceProvider.overrideWith((ref) async => service),
+          wakePlanMutationCoordinatorProvider.overrideWith(
+            (ref) => coordinator,
+          ),
+        ],
+        child: const CalarmApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(warning), findsOneWidget);
+
+    await service.deletePlan(plan.id);
+    await tester.pumpAndSettle();
+    expect(find.text(warning), findsNothing);
+  });
 
   testWidgets(
     'reconciles and cancels a holiday occurrence once the active holiday '

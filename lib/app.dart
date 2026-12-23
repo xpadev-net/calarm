@@ -54,6 +54,8 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ref.read(wakePlanMutationCoordinatorProvider).onPlanChanged =
+        _recheckScheduleSync;
   }
 
   @override
@@ -123,6 +125,20 @@ class _CalarmAppState extends ConsumerState<CalarmApp>
     return _reconciliationTail = _reconciliationTail.then(
       (_) => _runReconciliation(),
     );
+  }
+
+  /// The change may have fixed or removed what the warning is about, which
+  /// only another pass can tell.
+  void _recheckScheduleSync() {
+    if (_disposed) {
+      return;
+    }
+    // Checked in turn, after any earlier pass has reported.
+    _reconciliationTail = _reconciliationTail.then((_) async {
+      if (!_disposed && _scheduleSyncFailed.value) {
+        await _runReconciliation();
+      }
+    });
   }
 
   /// Reconciliation only ever reads the *current* holiday set when it

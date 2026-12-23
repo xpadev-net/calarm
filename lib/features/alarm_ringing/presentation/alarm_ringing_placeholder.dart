@@ -45,28 +45,51 @@ class AlarmRingingPlaceholder extends ConsumerStatefulWidget {
 }
 
 class _AlarmRingingPlaceholderState
-    extends ConsumerState<AlarmRingingPlaceholder> {
+    extends ConsumerState<AlarmRingingPlaceholder>
+    with WidgetsBindingObserver {
   // The native side does not push alarms starting or stopping, so read them
   // again while the panel is shown.
   static const _refreshInterval = Duration(seconds: 3);
 
-  late final Timer _refreshTimer;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
-    _refreshTimer = Timer.periodic(_refreshInterval, (_) {
-      // Restarting an unfinished load could keep it from ever finishing.
-      if (!ref.read(alarmRingingSnapshotProvider).isLoading) {
-        ref.invalidate(alarmRingingSnapshotProvider);
-      }
-    });
+    WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state == null || state == AppLifecycleState.resumed) {
+      _startRefreshing();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+      _startRefreshing();
+    } else {
+      _refreshTimer?.cancel();
+    }
   }
 
   @override
   void dispose() {
-    _refreshTimer.cancel();
+    _refreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _startRefreshing() {
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer.periodic(_refreshInterval, (_) => _refresh());
+  }
+
+  void _refresh() {
+    // Restarting an unfinished load could keep it from ever finishing.
+    if (!ref.read(alarmRingingSnapshotProvider).isLoading) {
+      ref.invalidate(alarmRingingSnapshotProvider);
+    }
   }
 
   @override

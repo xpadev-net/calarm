@@ -1416,6 +1416,58 @@ void main() {
       },
     );
 
+    test('an alarm still ringing natively is not marked missed', () async {
+      final eventNow = DateTime(2026, 7, 6, 7, 10);
+      final plan = buildPlan();
+      final occurrence = buildOccurrence(
+        id: 'late',
+        time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 45),
+        platformAlarmId: 'native-late',
+      );
+      final store = _LoggingWakePlanServiceStore(currentPlan: plan)
+        ..wakePlans = [plan]
+        ..storedOccurrences = [occurrence];
+      final gateway = FakeNativeAlarmGateway()
+        ..inventoryRows.add(
+          NativeAlarmInventoryRow(
+            reservationId: occurrence.reservationId,
+            occurrenceId: occurrence.id,
+            wakePlanId: occurrence.wakePlanId,
+            platformAlarmId: 'native-late',
+            status: NativeAlarmReservationStatus.ringing,
+          ),
+        )
+        ..pendingAlarmEvents.add(
+          NativeAlarmEvent(
+            eventId: 'delivered-late',
+            platformAlarmId: 'native-late',
+            type: NativeAlarmEventType.delivered,
+            timestamp: eventNow.subtract(const Duration(minutes: 25)),
+          ),
+        );
+      Future<void> reconcile() => service(
+        store: store,
+        gateway: gateway,
+        clockNow: eventNow,
+      ).reconcileSchedules();
+
+      // The late event is applied first, then the stored row is checked again.
+      await reconcile();
+      await reconcile();
+      expect(
+        store.storedOccurrences.single.status,
+        AlarmOccurrenceStatus.ringing,
+      );
+      expect(gateway.cancelledOccurrences, isEmpty);
+
+      gateway.inventoryRows.clear();
+      await reconcile();
+      expect(
+        store.storedOccurrences.single.status,
+        AlarmOccurrenceStatus.missed,
+      );
+    });
+
     test(
       'leaves unmatched and corrupt native events durable and unapplied',
       () async {

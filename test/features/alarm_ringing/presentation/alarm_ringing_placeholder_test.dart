@@ -160,12 +160,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No alarm is ringing.'), findsOneWidget);
 
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     store.occurrences[snapshot.currentOccurrence.id] =
         snapshot.currentOccurrence;
     await tester.pump(const Duration(seconds: 3));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(find.text('Stop current alarm'), findsNothing);
 
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
     expect(find.text('Stop current alarm'), findsOneWidget);
+
+    store.occurrences.clear();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('No alarm is ringing.'), findsOneWidget);
   });
 }
 
