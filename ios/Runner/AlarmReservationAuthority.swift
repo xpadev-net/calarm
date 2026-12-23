@@ -10,7 +10,8 @@ extension AlarmKitBridge {
     }
     var occurrences = Set<String>()
     var platformAlarmIds = Set<String>()
-    for (key, record) in ledger.reservations {
+    let reservations = untrackedTestAlarmRemoved(ledger.reservations)
+    for (key, record) in reservations {
       let hasLegacyConfiguration = record.hasLegacyConfigurationGap
       let hasCompleteConfiguration = record.scheduledAt != nil
         && record.targetAt != nil
@@ -27,7 +28,16 @@ extension AlarmKitBridge {
         hasLegacyConfiguration || hasCompleteConfiguration
       else { throw MirrorValidationError.invalid }
     }
-    return ledger.reservations
+    return reservations
+  }
+
+  /// The test alarm reuses one identity at generation 0 forever, so it has no
+  /// generation history to protect. Recording some of its paths but not others
+  /// left the ledger contradicting the replacement journal.
+  private func untrackedTestAlarmRemoved(
+    _ authorities: [String: ReservationAuthorityRecord]
+  ) -> [String: ReservationAuthorityRecord] {
+    authorities.filter { $0.key != nativeSmokeTestReservationId }
   }
 
   func saveReservationAuthorities(
@@ -35,7 +45,7 @@ extension AlarmKitBridge {
   ) throws {
     let ledger = ReservationAuthorityLedger(
       version: nativeAlarmReservationAuthorityVersion,
-      reservations: authorities
+      reservations: untrackedTestAlarmRemoved(authorities)
     )
     UserDefaults.standard.set(
       try JSONEncoder().encode(ledger),

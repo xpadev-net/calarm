@@ -623,6 +623,40 @@ class RunnerTests: XCTestCase {
 
   @available(iOS 26.0, *)
   @MainActor
+  func testBridgeKeepsSchedulingAfterRepeatedTestAlarms() async {
+    let fake = FakeAlarmKitNativeClient()
+    clearMirror()
+    defer { clearMirror() }
+    let bridge = AlarmKitBridge(nativeClient: fake)
+    func testAlarm(_ offset: TimeInterval) -> ScheduleRequest {
+      let scheduledAt = Date(timeIntervalSince1970: 1_900_000_000 + offset)
+      return ScheduleRequest(
+        occurrenceId: "ci-smoke-test-alarm",
+        reservationId: "ci-smoke-test-alarm",
+        wakePlanId: "test",
+        scheduledAt: scheduledAt,
+        targetAt: scheduledAt,
+        soundId: "default",
+        vibrationEnabled: true
+      )
+    }
+
+    // Replace, let it ring and be stopped, then press twice more.
+    var statuses: [String] = []
+    statuses.append(await bridge.scheduleAlarm(testAlarm(0)).status)
+    statuses.append(await bridge.scheduleAlarm(testAlarm(10)).status)
+    fake.nativeAlarmIds.removeAll()
+    fake.scheduledRequests.removeAll()
+    statuses.append(await bridge.scheduleAlarm(testAlarm(120)).status)
+    statuses.append(await bridge.scheduleAlarm(testAlarm(130)).status)
+    statuses.append(await bridge.scheduleAlarm(makeScheduleRequest("after-test")).status)
+
+    XCTAssertEqual(statuses, Array(repeating: "success", count: 5))
+    XCTAssertNil(UserDefaults.standard.data(forKey: replacementJournalKey))
+  }
+
+  @available(iOS 26.0, *)
+  @MainActor
   func testBridgeClearsStaleCommittedNewJournalAfterResolvedAlarmDisappears() async throws {
     let fake = FakeAlarmKitNativeClient()
     let original = makeScheduleRequest("reservation-stale-committed-new-journal")
