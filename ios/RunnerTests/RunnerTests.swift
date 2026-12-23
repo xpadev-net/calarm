@@ -653,6 +653,17 @@ class RunnerTests: XCTestCase {
 
     XCTAssertEqual(statuses, Array(repeating: "success", count: 5))
     XCTAssertNil(UserDefaults.standard.data(forKey: replacementJournalKey))
+
+    // Cancelling the test alarm again after it is gone still succeeds.
+    fake.nativeAlarmIds.removeAll()
+    fake.scheduledRequests.removeAll()
+    _ = await inventoryValue(bridge)
+    let retried = await bridge.cancelAlarm([
+      "occurrenceId": "ci-smoke-test-alarm",
+      "reservationId": "ci-smoke-test-alarm",
+      "platformAlarmId": calarmPlatformAlarmId(for: "ci-smoke-test-alarm"),
+    ])
+    XCTAssertEqual(retried["status"] as? String, "success")
   }
 
   @available(iOS 26.0, *)

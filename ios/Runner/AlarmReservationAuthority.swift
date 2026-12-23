@@ -10,8 +10,7 @@ extension AlarmKitBridge {
     }
     var occurrences = Set<String>()
     var platformAlarmIds = Set<String>()
-    let reservations = untrackedTestAlarmRemoved(ledger.reservations)
-    for (key, record) in reservations {
+    for (key, record) in ledger.reservations {
       let hasLegacyConfiguration = record.hasLegacyConfigurationGap
       let hasCompleteConfiguration = record.scheduledAt != nil
         && record.targetAt != nil
@@ -28,24 +27,18 @@ extension AlarmKitBridge {
         hasLegacyConfiguration || hasCompleteConfiguration
       else { throw MirrorValidationError.invalid }
     }
-    return reservations
-  }
-
-  /// The test alarm reuses one identity at generation 0 forever, so it has no
-  /// generation history to protect. Recording some of its paths but not others
-  /// left the ledger contradicting the replacement journal.
-  private func untrackedTestAlarmRemoved(
-    _ authorities: [String: ReservationAuthorityRecord]
-  ) -> [String: ReservationAuthorityRecord] {
-    authorities.filter { $0.key != nativeSmokeTestReservationId }
+    return ledger.reservations
   }
 
   func saveReservationAuthorities(
     _ authorities: [String: ReservationAuthorityRecord]
   ) throws {
+    // The test alarm reuses one identity at generation 0 forever, so it has no
+    // generation history to protect. Recording it on some paths but not others
+    // left the ledger contradicting the replacement journal.
     let ledger = ReservationAuthorityLedger(
       version: nativeAlarmReservationAuthorityVersion,
-      reservations: untrackedTestAlarmRemoved(authorities)
+      reservations: authorities.filter { !isNativeSmokeTestAuthority($0.value) }
     )
     UserDefaults.standard.set(
       try JSONEncoder().encode(ledger),
@@ -303,6 +296,12 @@ struct ReservationAuthorityRecord: Codable, Equatable {
     self.vibrationEnabled = vibrationEnabled
     self.state = state
   }
+}
+
+private func isNativeSmokeTestAuthority(_ record: ReservationAuthorityRecord) -> Bool {
+  record.reservationId == nativeSmokeTestReservationId
+    && record.occurrenceId == nativeSmokeTestReservationId
+    && record.wakePlanId == "test"
 }
 
 private struct ReservationAuthorityLedger: Codable {

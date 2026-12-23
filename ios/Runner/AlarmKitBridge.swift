@@ -657,6 +657,22 @@ final class AlarmKitBridge {
           )
         }
       } else {
+        // The test alarm has no retired ledger entry to answer a retried
+        // cancellation, so its absence from AlarmKit is the proof.
+        if ownedAfterRecovery == nil,
+          requestedReservationId == nativeSmokeTestReservationId,
+          occurrenceId == nativeSmokeTestReservationId,
+          !(try canonicalNativeAlarmIds(
+            nativeClientForAlarmKit().inventory().map { $0.platformAlarmId }
+          )).contains(platformAlarmId)
+        {
+          return cancelSuccessRow(
+            occurrenceId: occurrenceId,
+            reservationId: responseReservationId,
+            reservationGeneration: reservationGeneration,
+            platformAlarmId: responsePlatformAlarmId
+          )
+        }
         guard let ownedAfterRecovery,
           ownedAfterRecovery.reservationId == requestedReservationId,
           ownedAfterRecovery.occurrenceId == occurrenceId,
