@@ -25,13 +25,19 @@ class AlarmRingingController {
 
   Future<AlarmRingingSnapshot?> loadCurrentRinging() async {
     await coordinator.run(_replayPendingDismissals);
+    final native = await _loadNativeState();
     final now = _clock();
     final plans = await store.fetchWakePlans(now: now);
     final snapshots = <AlarmRingingSnapshot>[];
 
     for (final plan in plans) {
       final occurrences = await store.fetchOccurrencesForPlan(plan.id);
-      final active = _selectActiveOccurrence(occurrences, now, plan.timeZoneId);
+      final active = _selectActiveOccurrence(
+        occurrences,
+        now,
+        plan.timeZoneId,
+        native,
+      );
       if (active == null) {
         continue;
       }
@@ -43,7 +49,8 @@ class AlarmRingingController {
     snapshots.sort((left, right) {
       final priorityComparison = _activePriority(
         left.currentOccurrence,
-      ).compareTo(_activePriority(right.currentOccurrence));
+        native,
+      ).compareTo(_activePriority(right.currentOccurrence, native));
       if (priorityComparison != 0) {
         return priorityComparison;
       }
@@ -83,7 +90,8 @@ class AlarmRingingController {
         .where((plan) => plan.id == occurrence.wakePlanId)
         .firstOrNull
         ?.timeZoneId;
-    if (!_isDismissibleCurrentOccurrence(occurrence, now, timeZoneId)) {
+    final native = await _loadNativeState();
+    if (!_isActive(occurrence, now, timeZoneId, native)) {
       return AlarmDismissResult.notRinging;
     }
 
@@ -192,15 +200,48 @@ class AlarmRingingController {
     }
   }
 
-  bool _isDismissibleCurrentOccurrence(
+  /// What the platform knows before reconciliation writes it to the store.
+  Future<_NativeAlarmState> _loadNativeState() async {
+    var ringing = const <String>{};
+    var stopped = const <String>{};
+    try {
+      final inventory = await nativeAlarmGateway.getInventory();
+      ringing = {
+        for (final row in inventory.rows)
+          if (row.status == NativeAlarmReservationStatus.ringing)
+            row.platformAlarmId,
+      };
+    } catch (_) {
+      // The stored occurrences still tell what is due.
+    }
+    try {
+      stopped = {
+        for (final event in await nativeAlarmGateway.fetchAlarmEvents())
+          if (event.type == NativeAlarmEventType.dismissed)
+            event.platformAlarmId,
+      };
+    } catch (_) {
+      // As above.
+    }
+    return _NativeAlarmState(ringing: ringing, stopped: stopped);
+  }
+
+  /// Whether the occurrence can be surfaced and dismissed now.
+  bool _isActive(
     AlarmOccurrence occurrence,
     DateTime now,
     String? timeZoneId,
+    _NativeAlarmState native,
   ) {
-    if (occurrence.status == AlarmOccurrenceStatus.ringing) {
-      return _isWithinCurrentDueWindow(occurrence, now, timeZoneId);
+    if (occurrence.status != AlarmOccurrenceStatus.scheduled &&
+        occurrence.status != AlarmOccurrenceStatus.ringing) {
+      return false;
     }
-    return occurrence.status == AlarmOccurrenceStatus.scheduled &&
+    // The platform may deliver late, after the due window has passed.
+    if (native.ringing.contains(occurrence.platformAlarmId)) {
+      return true;
+    }
+    return !native.stopped.contains(occurrence.platformAlarmId) &&
         _isWithinCurrentDueWindow(occurrence, now, timeZoneId);
   }
 
@@ -208,42 +249,38 @@ class AlarmRingingController {
     List<AlarmOccurrence> occurrences,
     DateTime now,
     String? timeZoneId,
+    _NativeAlarmState native,
   ) {
-    int compare(AlarmOccurrence left, AlarmOccurrence right) =>
-        _compareCurrentOccurrences(
-          left,
-          right,
-          leftTimeZoneId: timeZoneId,
-          rightTimeZoneId: timeZoneId,
-        );
-    final ringing = occurrences
-        .where(
-          (occurrence) =>
-              occurrence.status == AlarmOccurrenceStatus.ringing &&
-              _isWithinCurrentDueWindow(occurrence, now, timeZoneId),
-        )
-        .toList(growable: false);
-    if (ringing.isNotEmpty) {
-      ringing.sort(compare);
-      return ringing.first;
+    int compare(AlarmOccurrence left, AlarmOccurrence right) {
+      final priorityComparison = _activePriority(
+        left,
+        native,
+      ).compareTo(_activePriority(right, native));
+      return priorityComparison != 0
+          ? priorityComparison
+          : _compareCurrentOccurrences(
+              left,
+              right,
+              leftTimeZoneId: timeZoneId,
+              rightTimeZoneId: timeZoneId,
+            );
     }
 
-    final dueScheduled = occurrences
-        .where(
-          (occurrence) =>
-              occurrence.status == AlarmOccurrenceStatus.scheduled &&
-              _isWithinCurrentDueWindow(occurrence, now, timeZoneId),
-        )
-        .toList(growable: false);
-    if (dueScheduled.isEmpty) {
-      return null;
-    }
-    dueScheduled.sort(compare);
-    return dueScheduled.first;
+    final active =
+        occurrences
+            .where(
+              (occurrence) => _isActive(occurrence, now, timeZoneId, native),
+            )
+            .toList(growable: false)
+          ..sort(compare);
+    return active.firstOrNull;
   }
 
-  int _activePriority(AlarmOccurrence occurrence) {
-    return occurrence.status == AlarmOccurrenceStatus.ringing ? 0 : 1;
+  int _activePriority(AlarmOccurrence occurrence, _NativeAlarmState native) {
+    return occurrence.status == AlarmOccurrenceStatus.ringing ||
+            native.ringing.contains(occurrence.platformAlarmId)
+        ? 0
+        : 1;
   }
 
   bool _isWithinCurrentDueWindow(
@@ -302,6 +339,14 @@ class AlarmRingingController {
       nextScheduledAt: nextScheduled?.scheduledAt,
     );
   }
+}
+
+class _NativeAlarmState {
+  const _NativeAlarmState({required this.ringing, required this.stopped});
+
+  /// Platform alarm ids.
+  final Set<String> ringing;
+  final Set<String> stopped;
 }
 
 abstract class AlarmRingingStore {

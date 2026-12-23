@@ -133,6 +133,40 @@ void main() {
     final button = tester.widget<FilledButton>(find.byType(FilledButton));
     expect(button.onPressed, isNotNull);
   });
+
+  testWidgets('shows an alarm that starts ringing while the panel is open', (
+    tester,
+  ) async {
+    final snapshot = _snapshot();
+    final store = _AlarmRingingStore([], plans: [snapshot.wakePlan]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          alarmRingingControllerProvider.overrideWith((ref) async {
+            return AlarmRingingController(
+              store: store,
+              nativeAlarmGateway: FakeNativeAlarmGateway(),
+              coordinator: WakePlanMutationCoordinator(),
+              clock: () => DateTime(2026, 7, 6, 6, 50),
+            );
+          }),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: AlarmRingingPlaceholder()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('No alarm is ringing.'), findsOneWidget);
+
+    store.occurrences[snapshot.currentOccurrence.id] =
+        snapshot.currentOccurrence;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Stop current alarm'), findsOneWidget);
+  });
 }
 
 AlarmRingingSnapshot _snapshot() {
@@ -177,12 +211,15 @@ AlarmRingingSnapshot _snapshot() {
 }
 
 class _AlarmRingingStore implements AlarmRingingStore {
-  _AlarmRingingStore(Iterable<AlarmOccurrence> occurrences)
-    : occurrences = {
-        for (final occurrence in occurrences) occurrence.id: occurrence,
-      };
+  _AlarmRingingStore(
+    Iterable<AlarmOccurrence> occurrences, {
+    this.plans = const [],
+  }) : occurrences = {
+         for (final occurrence in occurrences) occurrence.id: occurrence,
+       };
 
   final Map<String, AlarmOccurrence> occurrences;
+  final List<WakePlan> plans;
   final Map<String, AlarmOccurrenceDismissalIntent> pendingDismissals = {};
 
   @override
@@ -256,6 +293,6 @@ class _AlarmRingingStore implements AlarmRingingStore {
 
   @override
   Future<List<WakePlan>> fetchWakePlans({required DateTime now}) async {
-    return const [];
+    return plans;
   }
 }

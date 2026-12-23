@@ -949,6 +949,67 @@ void main() {
       expect(result, AlarmDismissResult.dismissed);
     },
   );
+
+  test('surfaces and stops an alarm the platform delivers late', () async {
+    final late = _occurrence(id: 'late', day: monday, minute: 390);
+    final store = _AlarmRingingStore(
+      plans: [_plan(day: monday)],
+      occurrences: [
+        late,
+        _occurrence(
+          id: 'due',
+          day: monday,
+          minute: 410,
+          platformAlarmId: 'native-due',
+        ),
+      ],
+    );
+    final gateway = FakeNativeAlarmGateway()
+      ..inventoryRows.add(
+        NativeAlarmInventoryRow(
+          reservationId: late.reservationId,
+          occurrenceId: late.id,
+          wakePlanId: late.wakePlanId,
+          platformAlarmId: late.platformAlarmId!,
+          status: NativeAlarmReservationStatus.ringing,
+        ),
+      );
+    final controller = _controller(store, gateway: gateway);
+
+    final snapshot = await controller.loadCurrentRinging();
+
+    expect(snapshot!.currentOccurrence.id, 'late');
+    expect(
+      await controller.dismissCurrent('late'),
+      AlarmDismissResult.dismissed,
+    );
+  });
+
+  test(
+    'drops an alarm stopped outside the app before reconciliation',
+    () async {
+      final store = _AlarmRingingStore(
+        plans: [_plan(day: monday)],
+        occurrences: [_occurrence(id: 'due', day: monday, minute: 410)],
+      );
+      final gateway = FakeNativeAlarmGateway()
+        ..pendingAlarmEvents.add(
+          NativeAlarmEvent(
+            eventId: 'dismissed-due',
+            platformAlarmId: 'native-alarm',
+            type: NativeAlarmEventType.dismissed,
+            timestamp: DateTime(2026, 7, 6, 6, 50),
+          ),
+        );
+
+      final snapshot = await _controller(
+        store,
+        gateway: gateway,
+      ).loadCurrentRinging();
+
+      expect(snapshot, isNull);
+    },
+  );
 }
 
 AlarmRingingController _controller(

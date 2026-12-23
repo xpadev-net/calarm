@@ -329,6 +329,53 @@ void main() {
   );
 
   testWidgets(
+    'warns about unregistered alarms and retries on resume and on request',
+    (tester) async {
+      final database = WakePlanDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final repository = WakePlanRepository(database);
+      final gateway = FakeNativeAlarmGateway()
+        ..scheduleFailureReason = ScheduleFailureReason.nativeError;
+      final now = DateTime(2026, 7, 6, 5, 55);
+      await repository.saveWakePlan(_testPlan(now));
+      final service = WakePlanService(
+        repository: repository,
+        nativeAlarmGateway: gateway,
+        coordinator: WakePlanMutationCoordinator(),
+        clock: () => now,
+        rollingScheduleDays: 2,
+      );
+      const warning = 'Some alarms could not be registered.';
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appWakePlanRepositoryProvider.overrideWith(
+              (ref) async => repository,
+            ),
+            appNativeAlarmGatewayProvider.overrideWith((ref) => gateway),
+            appWakePlanServiceProvider.overrideWith((ref) async => service),
+          ],
+          child: const CalarmApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(warning), findsOneWidget);
+      final firstCount = gateway.scheduledRequests.length;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(gateway.scheduledRequests.length, greaterThan(firstCount));
+      expect(find.text(warning), findsOneWidget);
+
+      gateway.scheduleFailureReason = null;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text(warning), findsNothing);
+    },
+  );
+
+  testWidgets(
     'reconciles and cancels a holiday occurrence once the active holiday '
     'set updates',
     (tester) async {
