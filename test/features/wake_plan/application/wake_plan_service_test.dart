@@ -3236,9 +3236,9 @@ void main() {
                 .having(
                   (occurrence) => occurrence.status,
                   'status',
-                  scenario.name == 'missed-after-window'
-                      ? AlarmOccurrenceStatus.missed
-                      : AlarmOccurrenceStatus.cancelled,
+                  // Still ringing past the window, so it was not missed: the
+                  // edit retired it.
+                  AlarmOccurrenceStatus.cancelled,
                 )
                 .having(
                   (occurrence) => occurrence.platformAlarmId,
