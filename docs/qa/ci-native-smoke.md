@@ -63,6 +63,7 @@ Smoke steps:
 - Resolve Flutter dependencies.
 - Run the complete Android JVM/Robolectric suite with `:app:testDebugUnitTest`; failure or timeout fails the Android job, and the captured Gradle log is uploaded even on failure.
 - Build the debug APK.
+- Enable KVM, then install the `emulator` package and the selected system image with `sdkmanager`; the job fails if the emulator executable is still missing after a successful install.
 - Install and run `integration_test/native_alarm_smoke_test.dart` on the selected emulator.
 - Exercise `getCapability`, `scheduleOccurrences`, `cancelOccurrences`, `scheduleTestAlarm`, and best-effort cleanup cancel paths through the native MethodChannel.
 - Parse the machine-readable smoke outcome from the test log and keep the summary `BLOCKED` unless schedule, cancel, test-alarm, and cleanup cancel semantics all succeed.

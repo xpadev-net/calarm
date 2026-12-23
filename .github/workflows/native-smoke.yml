@@ -239,6 +239,17 @@ jobs:
             wait "${command_pid}"
           }
 
+          # The emulator needs /dev/kvm; the runner VM is discarded after this job.
+          if ! { echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+              | sudo tee /etc/udev/rules.d/99-kvm4all.rules \
+              && sudo udevadm control --reload-rules \
+              && sudo udevadm trigger --name-match=kvm; }; then
+            write_android_blocked_summary \
+              "Could not enable KVM for the Android emulator." \
+              "Run Android emulator smoke step log"
+            exit 1
+          fi
+
           sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
           if [[ -z "${sdk_root}" || ! -x "${sdk_root}/cmdline-tools/latest/bin/sdkmanager" ]]; then
             write_android_blocked_summary \
@@ -247,17 +258,17 @@ jobs:
             exit 0
           fi
 
+          # platform-tools is not on PATH on the hosted runner, so adb has to be added here.
+          export PATH="${sdk_root}/platform-tools:${PATH}"
           sdkmanager="${sdk_root}/cmdline-tools/latest/bin/sdkmanager"
           avdmanager="${sdk_root}/cmdline-tools/latest/bin/avdmanager"
           emulator="${sdk_root}/emulator/emulator"
-          for tool_path in "${avdmanager}" "${emulator}"; do
-            if [[ ! -x "${tool_path}" ]]; then
-              write_android_blocked_summary \
-                "Required Android emulator tool was unavailable: ${tool_path}" \
-                "hosted runner environment"
-              exit 0
-            fi
-          done
+          if [[ ! -x "${avdmanager}" ]]; then
+            write_android_blocked_summary \
+              "Required Android emulator tool was unavailable: ${avdmanager}" \
+              "hosted runner environment"
+            exit 0
+          fi
 
           set +e
           run_with_timeout 180 bash -c '"$1" --list > "$2" 2>&1' \
@@ -331,6 +342,16 @@ jobs:
               "artifacts/native-smoke/logs/android-sdk-install.log"
             exit 0
           fi
+          # The emulator package is not preinstalled, so it can only be checked after the install.
+          if [[ ! -x "${emulator}" ]]; then
+            write_android_blocked_summary \
+              "Android emulator was still unavailable after installing it: ${emulator}" \
+              "artifacts/native-smoke/logs/android-sdk-install.log"
+            exit 1
+          fi
+          # Hosted images can point avdmanager and the emulator at different default AVD directories.
+          export ANDROID_AVD_HOME="${HOME}/.android/avd"
+          mkdir -p "${ANDROID_AVD_HOME}"
           set +e
           run_with_timeout 180 bash -o pipefail -c \
             'echo "no" | "$1" create avd --force --name "$2" --package "$3" --device "pixel_7" 2>&1 | tee "$4"' \
@@ -351,6 +372,8 @@ jobs:
             exit 0
           fi
 
+          # Start adb first so that the emulator can register with it and both use the same adb key.
+          adb start-server > "${SMOKE_ARTIFACT_ROOT}/logs/android-adb-server.log" 2>&1 || true
           "${emulator}" -avd "calarm-api-${api}" \
             -no-window \
             -no-audio \
@@ -369,15 +392,16 @@ jobs:
             exit 1
           fi
 
-          if ! timeout 180 adb wait-for-device; then
+          if ! timeout 300 adb wait-for-device; then
+            adb devices -l >> "${SMOKE_ARTIFACT_ROOT}/logs/android-adb-server.log" 2>&1 || true
             echo "CALARM_NATIVE_SMOKE_OUTCOME=BLOCKED" >> "${SMOKE_ARTIFACT_ROOT}/logs/android-emulator.log"
             write_android_blocked_summary \
-              "adb did not observe a booting emulator within 180 seconds." \
+              "adb did not observe a booting emulator within 300 seconds." \
               "artifacts/native-smoke/logs/android-emulator.log"
             exit 1
           fi
           boot_completed=""
-          for _ in {1..90}; do
+          for _ in {1..150}; do
             boot_completed="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             if [[ "${boot_completed}" == "1" ]]; then
               break
