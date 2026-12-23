@@ -16,6 +16,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.File
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -950,11 +951,77 @@ class AlarmReceiverTest {
     }
 
     @Test
+    fun `an alarm still rings and stops when its state cannot be saved`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val request = alarmRequest("android:plan:unsaved", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+
+        withFailingWrites {
+            AlarmReceiver().onReceive(
+                context,
+                Shadows.shadowOf(AlarmIntents.receiver(context, request.platformAlarmId)).savedIntent,
+            )
+
+            assertNotNull(Shadows.shadowOf(application).nextStartedActivity)
+            val service = runSoundService()
+            assertTrue(shadowVibrator().isVibrating)
+            val activity = Robolectric.buildActivity(
+                AlarmStopActivity::class.java,
+                AlarmIntents.stopActivityIntent(context, request.platformAlarmId),
+            ).setup().get()
+            swipeToDismissHandle(
+                activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as LinearLayout,
+            ).performClick()
+
+            assertNull(AlarmStore(context).get(request.platformAlarmId))
+            service.onStartCommand(null, 0, 2)
+            assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
+        }
+    }
+
+    @Test
+    fun `restore rings a missed alarm when its state cannot be saved`() {
+        val request = alarmRequest(
+            "android:plan:unsaved-missed",
+            vibrationEnabled = true,
+            scheduledAtMillis = System.currentTimeMillis() - 60_000,
+        )
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(ReservationAuthorityStore(context).recordActive(request))
+
+        withFailingWrites {
+            AlarmRestore.restoreForTest(context, context) {}
+
+            assertNotNull(Shadows.shadowOf(application).nextStartedActivity)
+            assertEquals(AlarmState.RINGING, AlarmStore(context).get(request.platformAlarmId)?.state)
+        }
+    }
+
+    @Test
     fun `a notification id is never zero`() {
         val zeroHash = "android:reservation:076N6@B"
         assertEquals(0, zeroHash.hashCode())
 
         assertEquals(1, AlarmNotifications.id(zeroHash))
+    }
+
+    /** Makes every preference commit fail to reach the disk, as a full disk would. */
+    private fun withFailingWrites(block: () -> Unit) {
+        val storage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            context.createDeviceProtectedStorageContext()
+        } else {
+            context
+        }
+        val directory = File(storage.dataDir, "shared_prefs")
+        assertTrue(directory.setWritable(false))
+        try {
+            assertFalse(
+                deviceProtectedPreferences("write_probe").edit().putBoolean("probe", true).commit(),
+            )
+            block()
+        } finally {
+            directory.setWritable(true)
+        }
     }
 
     private fun runSoundService(): AlarmSoundService {
