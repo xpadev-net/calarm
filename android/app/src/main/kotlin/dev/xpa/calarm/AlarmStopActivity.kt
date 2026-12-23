@@ -5,16 +5,10 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.media.AudioAttributes
-import android.media.Ringtone
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,10 +22,9 @@ import java.text.DateFormat
 import java.util.Date
 
 class AlarmStopActivity : Activity() {
+    private val fallbackPlayer = AlarmPlayer(this)
     private var platformAlarmId: String? = null
     private var alarmCleanedUp = false
-    private var ringtone: Ringtone? = null
-    private var vibrator: Vibrator? = null
     private var isRinging = true
     private var titleView: TextView? = null
     private var currentTimeView: TextView? = null
@@ -43,6 +36,17 @@ class AlarmStopActivity : Activity() {
         override fun run() {
             updateCurrentTime()
             clockHandler.postDelayed(this, CLOCK_TICK_MILLIS)
+        }
+    }
+
+    // Nothing tells this screen that the app cancelled what it is ringing.
+    private val fallbackWatch = object : Runnable {
+        override fun run() {
+            if (AlarmStore(this@AlarmStopActivity).ringing().isEmpty()) {
+                fallbackPlayer.stop()
+            } else {
+                clockHandler.postDelayed(this, FALLBACK_WATCH_MILLIS)
+            }
         }
     }
 
@@ -101,7 +105,7 @@ class AlarmStopActivity : Activity() {
         contentLayout = layout
         setContentView(layout)
         if (isRinging) {
-            startAlarmSound()
+            ring()
             startClockTick()
         }
     }
@@ -131,7 +135,7 @@ class AlarmStopActivity : Activity() {
             swipeToDismissView = swipeTrack
             contentLayout?.addView(swipeTrack)
         }
-        startAlarmSound()
+        ring()
         startClockTick()
     }
 
@@ -143,9 +147,9 @@ class AlarmStopActivity : Activity() {
 
     override fun onDestroy() {
         stopClockTick()
-        if (isChangingConfigurations) {
-            stopAlarmSound()
-        } else {
+        clockHandler.removeCallbacks(fallbackWatch)
+        fallbackPlayer.stop()
+        if (!isChangingConfigurations) {
             cleanupAlarm()
         }
         super.onDestroy()
@@ -308,6 +312,14 @@ class AlarmStopActivity : Activity() {
         }
     }
 
+    /** Rings from this screen only when the sound service may not be started. */
+    private fun ring() {
+        if (AlarmSoundService.refresh(this)) return
+        fallbackPlayer.play(vibrate = AlarmStore(this).ringing().any { it.vibrationEnabled })
+        clockHandler.removeCallbacks(fallbackWatch)
+        clockHandler.postDelayed(fallbackWatch, FALLBACK_WATCH_MILLIS)
+    }
+
     private fun startClockTick() {
         clockHandler.removeCallbacks(clockTick)
         updateCurrentTime()
@@ -341,20 +353,28 @@ class AlarmStopActivity : Activity() {
 
         alarmCleanedUp = true
         stopClockTick()
-        stopAlarmSound()
+        fallbackPlayer.stop()
         val alarmId = platformAlarmId ?: return
-        getSystemService(NotificationManager::class.java).cancel(alarmId.hashCode())
-        AlarmStore(this).remove(alarmId)
+        AlarmStore(this).removeStopped(alarmId)
+        AlarmSoundService.refresh(this)
+        getSystemService(NotificationManager::class.java).cancel(AlarmNotifications.id(alarmId))
     }
 
     private fun dismissCurrentAlarm() {
         if (!isRinging || alarmCleanedUp) return
-        val alarmId = platformAlarmId
-        if (
-            alarmId != null &&
-            !AlarmEventStore(this).appendDismissed(alarmId, System.currentTimeMillis())
-        ) {
-            Log.e(TAG, "Failed to persist a dismissed native alarm event.")
+        // One stop silences everything that is ringing: alarms a few minutes
+        // apart share this screen.
+        val store = AlarmStore(this)
+        val others = store.ringing().map { it.platformAlarmId } - setOfNotNull(platformAlarmId)
+        val now = System.currentTimeMillis()
+        (listOfNotNull(platformAlarmId) + others).forEach { alarmId ->
+            if (!AlarmEventStore(this).appendDismissed(alarmId, now)) {
+                Log.e(TAG, "Failed to persist a dismissed native alarm event.")
+            }
+        }
+        others.forEach { alarmId ->
+            store.removeStopped(alarmId)
+            getSystemService(NotificationManager::class.java).cancel(AlarmNotifications.id(alarmId))
         }
         cleanupAlarm()
     }
@@ -383,80 +403,12 @@ class AlarmStopActivity : Activity() {
         )
     }
 
-    private fun startAlarmSound() {
-        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        ringtone = RingtoneManager.getRingtone(this, alarmUri)?.apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                audioAttributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                isLooping = true
-            }
-            play()
-        }
-        startVibration()
-    }
-
-    private fun stopAlarmSound() {
-        ringtone?.stop()
-        ringtone = null
-        stopVibration()
-    }
-
-    private fun startVibration() {
-        stopVibration()
-        val alarmId = platformAlarmId ?: return
-        val request = AlarmStore(this).get(alarmId) ?: return
-        if (!request.vibrationEnabled) return
-
-        val alarmVibrator = alarmVibrator() ?: return
-        vibrator = alarmVibrator
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 400), 0)
-            val attributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .build()
-            alarmVibrator.vibrate(effect, attributes)
-        } else {
-            @Suppress("DEPRECATION")
-            alarmVibrator.vibrate(longArrayOf(0, 800, 400), 0)
-        }
-    }
-
-    private fun stopVibration() {
-        vibrator?.cancel()
-        vibrator = null
-    }
-
-    internal fun alarmVibrator(
-        vibratorManagerProvider: () -> VibratorManager? = {
-            getSystemService(VibratorManager::class.java)
-        },
-        vibratorProvider: () -> Vibrator? = {
-            getSystemService(Vibrator::class.java)
-        },
-    ): Vibrator? {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                vibratorManagerProvider()?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                vibratorProvider()
-            }
-        } catch (_: RuntimeException) {
-            null
-        }
-    }
-
     private companion object {
         const val TAG = "CalarmAlarmStop"
         const val STATE_IS_RINGING = "is_ringing"
         const val STATE_PLATFORM_ALARM_ID = "platform_alarm_id"
         const val CLOCK_TICK_MILLIS = 60_000L
+        const val FALLBACK_WATCH_MILLIS = 1_000L
         const val SWIPE_DISMISS_THRESHOLD_FRACTION = 0.75f
         const val SWIPE_CONFIRM_ANIM_MILLIS = 120L
         const val SWIPE_CANCEL_ANIM_MILLIS = 150L

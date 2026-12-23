@@ -32,6 +32,16 @@ class AlarmStore(context: Context) {
         return removeRaw(platformAlarmId)
     }
 
+    /**
+     * Removes a row that must not sound again, even if its generation cannot be
+     * retired: a stopped alarm left in place would keep ringing.
+     */
+    fun removeStopped(platformAlarmId: String) {
+        if (!remove(platformAlarmId) && !removeRaw(platformAlarmId)) {
+            Log.e(TAG, "Failed to remove a stopped native alarm: $platformAlarmId")
+        }
+    }
+
     internal fun removeRaw(platformAlarmId: String): Boolean =
         preferences.edit().remove(platformAlarmId).commit()
 
@@ -86,7 +96,12 @@ class AlarmStore(context: Context) {
             ) {
                 return@run false
             }
-            put(request.copy(state = AlarmState.RINGING))
+            put(
+                request.copy(
+                    state = AlarmState.RINGING,
+                    ringingSinceMillis = System.currentTimeMillis(),
+                ),
+            )
         }
     }
 
@@ -213,7 +228,10 @@ class AlarmStore(context: Context) {
                     "discarding it: $platformAlarmId",
             )
             if (AlarmReceiver().deliverAlreadyRingingAlarm(context, this, request)) {
-                requests += request.copy(state = AlarmState.RINGING)
+                requests += request.copy(
+                    state = AlarmState.RINGING,
+                    ringingSinceMillis = System.currentTimeMillis(),
+                )
             } else {
                 Log.e(
                     TAG,
@@ -267,6 +285,25 @@ class AlarmStore(context: Context) {
                 else -> null
             },
         )
+    }
+
+    /**
+     * The rows that are ringing now. Unlike [all], a bad row elsewhere or a
+     * conflicting reservation authority does not hide them: they must still sound.
+     */
+    fun ringing(): List<AlarmRequest> {
+        return preferences.all.mapNotNull { (key, value) ->
+            val request = try {
+                (value as? String)?.let { AlarmRequest.fromJson(JSONObject(it)) }
+            } catch (_: Exception) {
+                null
+            }
+            request?.takeIf {
+                it.state == AlarmState.RINGING &&
+                    it.platformAlarmId == key &&
+                    it.hasCanonicalPlatformAlarmId()
+            }
+        }
     }
 
     fun all(): List<AlarmRequest> {

@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Looper
 import android.os.Vibrator
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -15,6 +16,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,6 +32,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
+import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowVibrator
 
 @RunWith(RobolectricTestRunner::class)
@@ -481,12 +484,15 @@ class AlarmReceiverTest {
             AlarmStopActivity::class.java,
             AlarmIntents.stopActivityIntent(context, platformAlarmId),
         ).setup()
+        assertTrue(AlarmStore(context).markRinging(platformAlarmId))
+        runSoundService()
         controller.configurationChange()
 
         val recreated = controller.get()
         assertNotNull(AlarmStore(context).get(platformAlarmId))
         val content = recreated.findViewById<ViewGroup>(android.R.id.content)
         val layout = content.getChildAt(0) as LinearLayout
+        assertTrue(shadowVibrator().isVibrating)
         assertEquals(0, shadowVibrator().repeat)
         swipeToDismissHandle(layout).performClick()
         assertNull(AlarmStore(context).get(platformAlarmId))
@@ -731,25 +737,31 @@ class AlarmReceiverTest {
     fun `ringing vibration follows request and is cancelled by current alarm cleanup`() {
         val enabled = alarmRequest("android:plan:vibrate-enabled", vibrationEnabled = true)
         assertTrue(AlarmStore(context).put(enabled))
+        assertTrue(AlarmStore(context).markRinging(enabled.platformAlarmId))
         val enabledActivity = Robolectric.buildActivity(
             AlarmStopActivity::class.java,
             AlarmIntents.stopActivityIntent(context, enabled.platformAlarmId),
         ).setup().get()
+        val service = runSoundService()
 
         assertTrue(shadowVibrator().isVibrating)
         assertEquals(0, shadowVibrator().repeat)
         val layout = enabledActivity.findViewById<ViewGroup>(android.R.id.content)
             .getChildAt(0) as LinearLayout
         swipeToDismissHandle(layout).performClick()
+        assertNotNull(Shadows.shadowOf(application).nextStoppedService)
+        service.onDestroy()
         assertTrue(shadowVibrator().isCancelled)
 
         ShadowVibrator.reset()
         val disabled = alarmRequest("android:plan:vibrate-disabled", vibrationEnabled = false)
         assertTrue(AlarmStore(context).put(disabled))
+        assertTrue(AlarmStore(context).markRinging(disabled.platformAlarmId))
         Robolectric.buildActivity(
             AlarmStopActivity::class.java,
             AlarmIntents.stopActivityIntent(context, disabled.platformAlarmId),
         ).setup()
+        runSoundService()
         assertFalse(shadowVibrator().isVibrating)
     }
 
@@ -762,7 +774,7 @@ class AlarmReceiverTest {
             Shadows.shadowOf(AlarmIntents.showIntent(context, request.platformAlarmId)).savedIntent,
         ).setup().get()
 
-        val resolved = activity.alarmVibrator(
+        val resolved = AlarmPlayer(context).alarmVibrator(
             vibratorManagerProvider = { null },
             vibratorProvider = { null },
         )
@@ -770,6 +782,186 @@ class AlarmReceiverTest {
         assertNull(resolved)
         assertFalse(activity.isFinishing)
         activity.finish()
+    }
+
+    @Test
+    fun `delivery starts the sound service that rings until the alarm is stopped`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val request = alarmRequest("android:plan:service", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+
+        AlarmReceiver().onReceive(
+            context,
+            Intent(context, AlarmReceiver::class.java)
+                .putExtra(AlarmIntents.EXTRA_PLATFORM_ALARM_ID, request.platformAlarmId),
+        )
+
+        assertEquals(
+            AlarmSoundService::class.java.name,
+            Shadows.shadowOf(application).nextStartedService.component?.className,
+        )
+        val service = runSoundService()
+        assertEquals(
+            request.platformAlarmId.hashCode(),
+            Shadows.shadowOf(service).lastForegroundNotificationId,
+        )
+        assertEquals(0, shadowVibrator().repeat)
+
+        assertTrue(AlarmStore(context).remove(request.platformAlarmId))
+        service.onStartCommand(null, 0, 2)
+        assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
+        service.onDestroy()
+        assertTrue(shadowVibrator().isCancelled)
+    }
+
+    @Test
+    fun `one stop dismisses every ringing alarm but no scheduled one`() {
+        val first = alarmRequest("android:plan:ringing-first", vibrationEnabled = true)
+        val second = alarmRequest("android:plan:ringing-second", vibrationEnabled = true)
+        val later = alarmRequest("android:plan:still-scheduled", vibrationEnabled = true)
+        listOf(first, second, later).forEach { assertTrue(AlarmStore(context).put(it)) }
+        assertTrue(AlarmStore(context).markRinging(first.platformAlarmId))
+        assertTrue(AlarmStore(context).markRinging(second.platformAlarmId))
+        val activity = Robolectric.buildActivity(
+            AlarmStopActivity::class.java,
+            AlarmIntents.stopActivityIntent(context, first.platformAlarmId),
+        ).setup().get()
+
+        swipeToDismissHandle(
+            activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as LinearLayout,
+        ).performClick()
+
+        assertTrue(AlarmStore(context).ringing().isEmpty())
+        assertNotNull(AlarmStore(context).get(later.platformAlarmId))
+        assertEquals(
+            setOf("${first.platformAlarmId}:dismissed", "${second.platformAlarmId}:dismissed"),
+            AlarmEventStore(context).fetch().events.map { it.eventId }.toSet(),
+        )
+    }
+
+    @Test
+    fun `a ringing alarm with a conflicting authority still sounds and can be stopped`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val request = alarmRequest("android:plan:conflicting", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(AlarmStore(context).markRinging(request.platformAlarmId))
+        assertTrue(
+            ReservationAuthorityStore(context)
+                .recordRetired(listOf(request.copy(reservationId = "someone-else"))),
+        )
+        assertTrue(AlarmStore(context).all().isEmpty())
+        val activity = Robolectric.buildActivity(
+            AlarmStopActivity::class.java,
+            AlarmIntents.stopActivityIntent(context, request.platformAlarmId),
+        ).setup().get()
+        runSoundService()
+        assertTrue(shadowVibrator().isVibrating)
+
+        swipeToDismissHandle(
+            activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as LinearLayout,
+        ).performClick()
+
+        assertTrue(AlarmStore(context).ringing().isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `the stop screen rings itself when the sound service may not be started`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val request = alarmRequest("android:plan:screen-rings", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(AlarmStore(context).markRinging(request.platformAlarmId))
+        val activity = Robolectric.buildActivity(
+            AlarmStopActivity::class.java,
+            AlarmIntents.stopActivityIntent(context, request.platformAlarmId),
+        ).setup().get()
+        assertTrue(shadowVibrator().isVibrating)
+
+        swipeToDismissHandle(
+            activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as LinearLayout,
+        ).performClick()
+
+        assertTrue(shadowVibrator().isCancelled)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `the stop screen falls silent when its alarm is cancelled`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val request = alarmRequest("android:plan:cancelled-under-screen", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(AlarmStore(context).markRinging(request.platformAlarmId))
+        Robolectric.buildActivity(
+            AlarmStopActivity::class.java,
+            AlarmIntents.stopActivityIntent(context, request.platformAlarmId),
+        ).setup()
+        assertTrue(shadowVibrator().isVibrating)
+
+        assertTrue(AlarmStore(context).remove(request.platformAlarmId))
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+
+        assertTrue(shadowVibrator().isCancelled)
+    }
+
+    @Test
+    fun `restore resumes the sound of an alarm that is still ringing`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val request = alarmRequest("android:plan:resume", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(AlarmStore(context).markRinging(request.platformAlarmId))
+
+        AlarmRestore.restoreForTest(context, context) {}
+
+        assertEquals(
+            AlarmSoundService::class.java.name,
+            Shadows.shadowOf(application).nextStartedService.component?.className,
+        )
+    }
+
+    @Test
+    fun `an abandoned ringing row is dropped instead of ringing again`() {
+        val request = alarmRequest("android:plan:abandoned", vibrationEnabled = true)
+        assertTrue(
+            AlarmStore(context).put(
+                request.copy(
+                    state = AlarmState.RINGING,
+                    ringingSinceMillis =
+                        System.currentTimeMillis() - AlarmSoundService.MAX_RINGING_MILLIS - 1,
+                ),
+            ),
+        )
+
+        AlarmSoundService.refresh(context)
+
+        assertNull(Shadows.shadowOf(application).nextStartedService)
+        assertNull(AlarmStore(context).get(request.platformAlarmId))
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `sound service is not started without the exact alarm permission`() {
+        val request = alarmRequest("android:plan:no-exact-alarm", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(AlarmStore(context).markRinging(request.platformAlarmId))
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+
+        assertFalse(AlarmSoundService.refresh(context))
+        assertNull(Shadows.shadowOf(application).nextStartedService)
+    }
+
+    @Test
+    fun `a notification id is never zero`() {
+        val zeroHash = "android:reservation:076N6@B"
+        assertEquals(0, zeroHash.hashCode())
+
+        assertEquals(1, AlarmNotifications.id(zeroHash))
+    }
+
+    private fun runSoundService(): AlarmSoundService {
+        return Robolectric.buildService(AlarmSoundService::class.java)
+            .create()
+            .startCommand(0, 1)
+            .get()
     }
 
     private fun shadowVibrator(): ShadowVibrator {
