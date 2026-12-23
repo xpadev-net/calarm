@@ -610,6 +610,71 @@ void main() {
     expect(selected!.targetAt, DateTime(2026, 7, 8, 7));
   });
 
+  testWidgets('one-day view scrolls, pinches, and taps from a plan block', (
+    tester,
+  ) async {
+    var hourHeight = 52.0;
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => WeekCalendarView(
+              now: DateTime(2026, 7, 8, 7, 30),
+              visibleDays: 1,
+              hourHeight: hourHeight,
+              onHourHeightChanged: (value) {
+                setState(() => hourHeight = value);
+              },
+              onWakePlanTap: (_) => taps += 1,
+              wakePlans: [
+                buildPlan(
+                  id: 'plan-1',
+                  targetDay: CalendarDay(year: 2026, month: 7, day: 8),
+                  targetTime: TimeOfDayMinutes.fromHourMinute(
+                    hour: 7,
+                    minute: 0,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final block = find.text('07:00\n06:00-07:00\nEvery 5 min\n13 alarms');
+    final scrollController = tester
+        .widget<CustomScrollView>(
+          find.byWidgetPredicate((widget) => widget is CustomScrollView),
+        )
+        .controller!;
+
+    await tester.tap(block);
+    await tester.pumpAndSettle();
+    expect(taps, 1);
+
+    final center = tester.getCenter(block);
+    final first = await tester.createGesture(pointer: 51);
+    final second = await tester.createGesture(pointer: 52);
+    await first.down(center - const Offset(20, 0));
+    await second.down(center + const Offset(20, 0));
+    await first.moveTo(center - const Offset(80, 0));
+    await second.moveTo(center + const Offset(80, 0));
+    await tester.pump();
+    await first.up();
+    await second.up();
+    await tester.pumpAndSettle();
+    expect(hourHeight, greaterThan(52));
+
+    final offset = scrollController.offset;
+    // The zoom keeps the focal minute in place, so this is still on the block.
+    await tester.dragFrom(center, const Offset(0, -100));
+    await tester.pumpAndSettle();
+    expect(scrollController.offset, greaterThan(offset));
+    expect(taps, 1);
+  });
+
   testWidgets('renders an outlined cross-midnight draft with both handles', (
     tester,
   ) async {

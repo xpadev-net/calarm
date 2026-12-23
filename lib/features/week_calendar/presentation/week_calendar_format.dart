@@ -50,8 +50,7 @@ Color? weekCalendarDateHeaderDayKindColor(
 }
 
 String weekCalendarWakePlanBlockLabel(WeekCalendarWakePlanBlock block) {
-  final target = block.wakePlan.deviceWallClock(block.targetDay);
-  return '${target.time}\n'
+  return '${weekCalendarTimeLabel(block.targetAt)}\n'
       '${weekCalendarTimeLabel(block.startAt)}-${weekCalendarTimeLabel(block.targetAt)}\n'
       'Every ${block.wakePlan.interval.inMinutes} min\n'
       '${block.occurrenceCount} alarms';

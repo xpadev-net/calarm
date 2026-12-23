@@ -813,7 +813,9 @@ class _DurationMenu extends StatelessWidget {
       initialValue: value,
       decoration: InputDecoration(labelText: label),
       items: [
-        for (final option in values)
+        // A plan can have a length the menu does not offer, such as one
+        // drawn on the calendar; the dropdown requires its value as an item.
+        for (final option in {...values, value}.toList()..sort())
           DropdownMenuItem(value: option, child: Text(_durationLabel(option))),
       ],
       onChanged: enabled

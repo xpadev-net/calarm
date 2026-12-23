@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../../core/time/time.dart';
 import '../../external_calendar/presentation/external_calendar_event_layer.dart';
@@ -336,6 +337,10 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
+                    // Blocks go inside the scroll view, so a drag or pinch
+                    // that starts on one reaches the scroll and pinch
+                    // recognizers. The draft stays on top, outside them, so
+                    // dragging it never scrolls.
                     return Stack(
                       children: [
                         RawGestureDetector(
@@ -357,7 +362,11 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
                                   },
                                 ),
                           },
-                          child: CustomScrollView(
+                          child: _OverlaidScrollView(
+                            overlay: _buildScrollSyncedOverlay(
+                              constraints,
+                              _buildBlockContent,
+                            ),
                             controller: _scrollController,
                             center: _centerSliverKey,
                             physics: _pinching || _manipulatingDraft
@@ -384,7 +393,10 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
                             ],
                           ),
                         ),
-                        _buildScrollSyncedOverlay(constraints),
+                        _buildScrollSyncedOverlay(
+                          constraints,
+                          _buildDraftContent,
+                        ),
                       ],
                     );
                   },
@@ -519,7 +531,15 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
   // in the sliver list above) lets a single block span the boundary exactly
   // like it does in the 3/7-day views, where multiple days already share one
   // canvas.
-  Widget _buildScrollSyncedOverlay(BoxConstraints constraints) {
+  Widget _buildScrollSyncedOverlay(
+    BoxConstraints constraints,
+    Widget Function({
+      required BoxConstraints constraints,
+      required int firstDayIndex,
+      required int windowDays,
+    })
+    buildContent,
+  ) {
     // Reused across scroll ticks while the day window is unchanged, so a
     // tick only moves the Positioned below. Deliberately local rather than
     // fields: every build() starts from an empty cache, so plan, draft,
@@ -528,55 +548,60 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
     int? contentFirstDayIndex;
     int? contentWindowDays;
     return Positioned.fill(
-      child: ClipRect(
-        child: Stack(
-          children: [
-            AnimatedBuilder(
-              animation: _scrollController,
-              builder: (context, _) {
-                final offset = _scrollController.hasClients
-                    ? _scrollController.offset
-                    : 0.0;
-                final viewportHeight = constraints.maxHeight > 0
-                    ? constraints.maxHeight
-                    : 0.0;
-                // A 1-day buffer on each side covers a block whose visible
-                // portion pokes into the viewport from just outside it.
-                final firstDayIndex = (offset / _dayHeight).floor() - 1;
-                final lastDayIndex = ((offset + viewportHeight) / _dayHeight)
-                    .ceil();
-                final windowDays = (lastDayIndex - firstDayIndex + 2).clamp(
-                  1,
-                  1 << 20,
-                );
-                if (content == null ||
-                    contentFirstDayIndex != firstDayIndex ||
-                    contentWindowDays != windowDays) {
-                  content = _buildOverlayContent(
-                    constraints: constraints,
-                    firstDayIndex: firstDayIndex,
-                    windowDays: windowDays,
+      // The scrollable expects every node inside it to be tagged like the
+      // viewport's own.
+      child: Semantics(
+        tagForChildren: RenderViewport.useTwoPaneSemantics,
+        child: ClipRect(
+          child: Stack(
+            children: [
+              AnimatedBuilder(
+                animation: _scrollController,
+                builder: (context, _) {
+                  final offset = _scrollController.hasClients
+                      ? _scrollController.offset
+                      : 0.0;
+                  final viewportHeight = constraints.maxHeight > 0
+                      ? constraints.maxHeight
+                      : 0.0;
+                  // A 1-day buffer on each side covers a block whose visible
+                  // portion pokes into the viewport from just outside it.
+                  final firstDayIndex = (offset / _dayHeight).floor() - 1;
+                  final lastDayIndex = ((offset + viewportHeight) / _dayHeight)
+                      .ceil();
+                  final windowDays = (lastDayIndex - firstDayIndex + 2).clamp(
+                    1,
+                    1 << 20,
                   );
-                  contentFirstDayIndex = firstDayIndex;
-                  contentWindowDays = windowDays;
-                }
+                  if (content == null ||
+                      contentFirstDayIndex != firstDayIndex ||
+                      contentWindowDays != windowDays) {
+                    content = buildContent(
+                      constraints: constraints,
+                      firstDayIndex: firstDayIndex,
+                      windowDays: windowDays,
+                    );
+                    contentFirstDayIndex = firstDayIndex;
+                    contentWindowDays = windowDays;
+                  }
 
-                return Positioned(
-                  left: 0,
-                  right: 0,
-                  top: (firstDayIndex * _dayHeight) - offset,
-                  height: windowDays * _dayHeight,
-                  child: content!,
-                );
-              },
-            ),
-          ],
+                  return Positioned(
+                    left: 0,
+                    right: 0,
+                    top: (firstDayIndex * _dayHeight) - offset,
+                    height: windowDays * _dayHeight,
+                    child: content!,
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildOverlayContent({
+  Widget _buildBlockContent({
     required BoxConstraints constraints,
     required int firstDayIndex,
     required int windowDays,
@@ -587,17 +612,6 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
     );
 
     final blocks = _overlayBlocksFor(window);
-    final previewDuration = weekCalendarBoundedDraftDuration(
-      widget.draftDuration,
-    );
-    final previewSegment = _overlaySegmentForTapPreview(
-      window,
-      previewDuration,
-    );
-    final draft = widget.draft;
-    final draftSegment = draft == null
-        ? null
-        : _overlaySegmentForDraft(draft, window);
 
     return RepaintBoundary(
       child: Stack(
@@ -617,6 +631,36 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
               dayWidth: constraints.maxWidth,
               onTap: widget.onWakePlanTap,
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDraftContent({
+    required BoxConstraints constraints,
+    required int firstDayIndex,
+    required int windowDays,
+  }) {
+    final window = WeekRange(
+      start: widget.anchorDay.addDays(firstDayIndex),
+      visibleDays: windowDays,
+    );
+    final previewDuration = weekCalendarBoundedDraftDuration(
+      widget.draftDuration,
+    );
+    final previewSegment = _overlaySegmentForTapPreview(
+      window,
+      previewDuration,
+    );
+    final draft = widget.draft;
+    final draftSegment = draft == null
+        ? null
+        : _overlaySegmentForDraft(draft, window);
+
+    return RepaintBoundary(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
           if (previewSegment != null)
             WeekCalendarTapPreviewCell(
               key: const ValueKey('week-calendar-tap-preview-cell'),
@@ -701,6 +745,36 @@ class _InfiniteDayScrollerState extends State<WeekCalendarInfiniteDayScroller> {
       durationMinutes: durationMinutes,
       containsStart: true,
       containsEnd: true,
+    );
+  }
+}
+
+/// A [CustomScrollView] with [overlay] painted over its slivers, inside the
+/// scrollable: gestures that start on the overlay still scroll it.
+class _OverlaidScrollView extends CustomScrollView {
+  const _OverlaidScrollView({
+    required this.overlay,
+    super.controller,
+    super.center,
+    super.physics,
+    super.slivers,
+  });
+
+  final Widget overlay;
+
+  @override
+  Widget buildViewport(
+    BuildContext context,
+    ViewportOffset offset,
+    AxisDirection axisDirection,
+    List<Widget> slivers,
+  ) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        super.buildViewport(context, offset, axisDirection, slivers),
+        overlay,
+      ],
     );
   }
 }

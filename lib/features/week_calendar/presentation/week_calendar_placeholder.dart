@@ -236,6 +236,7 @@ class _WeekCalendarPlaceholderState
                   existingWakePlans: currentWakePlans,
                   existingExceptions:
                       currentExceptions[target.wakePlan.id] ?? const [],
+                  holidays: currentHolidays,
                 );
               },
             ),
@@ -376,13 +377,18 @@ class _WeekCalendarPlaceholderState
   }
 
   void _cancelDraft() {
-    if (_savingDraft || _draftSubmissionAttempted) {
+    final draft = _draft;
+    if (draft == null ||
+        _savingDraft ||
+        _draftSubmissionAttempted &&
+            draft.endAt.isAfter(ref.read(weekCalendarClockProvider)())) {
       return;
     }
     setState(() {
       _draft = null;
       _draftTapDuration = null;
       _draftError = null;
+      _draftSubmissionAttempted = false;
       _submittedDraftPlan = null;
     });
   }
@@ -533,6 +539,7 @@ class _WeekCalendarPlaceholderState
     required AppSettings defaults,
     required List<WakePlan> existingWakePlans,
     required List<WakePlanOccurrenceException> existingExceptions,
+    required Set<CalendarDay> holidays,
   }) async {
     if (_sheetOpen) {
       return;
@@ -560,6 +567,7 @@ class _WeekCalendarPlaceholderState
             defaults: defaults,
             existingWakePlans: existingWakePlans,
             existingExceptions: existingExceptions,
+            holidays: holidays,
             onEdit: (plan) {
               action = _WakePlanDetailAction.edit;
               resultTimeZoneId = plan.timeZoneId;

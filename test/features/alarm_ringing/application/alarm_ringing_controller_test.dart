@@ -14,6 +14,39 @@ import 'package:drift/native.dart';
 void main() {
   final monday = CalendarDay(year: 2026, month: 7, day: 6);
 
+  test('reports the moved wake target of a moved occurrence', () async {
+    final createdAt = DateTime(2026, 7, 6, 5, 0);
+    final store =
+        _AlarmRingingStore(
+            plans: [_plan(day: monday)],
+            occurrences: [_occurrence(id: 'due', day: monday, minute: 410)],
+          )
+          ..exceptions.add(
+            WakePlanOccurrenceException(
+              wakePlanId: 'plan-1',
+              originalDay: monday,
+              type: WakePlanOccurrenceExceptionType.moved,
+              movedToDay: monday,
+              movedToTargetTime: TimeOfDayMinutes.fromHourMinute(
+                hour: 6,
+                minute: 55,
+              ),
+              createdAt: createdAt,
+              updatedAt: createdAt,
+            ),
+          );
+
+    final snapshot = await _controller(store).loadCurrentRinging();
+
+    expect(
+      snapshot!.movedTargetAt,
+      DateMinute(
+        day: monday,
+        time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 55),
+      ),
+    );
+  });
+
   test('loads ringing metadata for the current occurrence', () async {
     final store = _AlarmRingingStore(
       plans: [_plan(day: monday)],
@@ -1145,6 +1178,7 @@ class _AlarmRingingStore implements AlarmRingingStore {
   final Map<String, AlarmOccurrence> occurrences;
   final List<AlarmOccurrence> savedOccurrences = [];
   final Map<String, AlarmOccurrenceDismissalIntent> pendingDismissals = {};
+  final List<WakePlanOccurrenceException> exceptions = [];
   bool failNextPrepareBeforeEffect = false;
   bool throwAfterNextPrepare = false;
   bool failNextCompleteBeforeEffect = false;
@@ -1249,6 +1283,15 @@ class _AlarmRingingStore implements AlarmRingingStore {
   ) async {
     return occurrences.values
         .where((occurrence) => occurrence.wakePlanId == wakePlanId)
+        .toList(growable: false);
+  }
+
+  @override
+  Future<List<WakePlanOccurrenceException>> fetchExceptionsForPlan(
+    String wakePlanId,
+  ) async {
+    return exceptions
+        .where((exception) => exception.wakePlanId == wakePlanId)
         .toList(growable: false);
   }
 }
