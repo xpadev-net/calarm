@@ -541,6 +541,7 @@ void main() {
         expect(result.changeState, WakePlanChangeState.committed);
         expect(result.warning, isNull);
         expect(store.operations, [
+          'fetchWakePlan:plan-1',
           'saveWakePlan:plan-1',
           'fetchOccurrencesForPlan:plan-1',
           'fetchExceptionsForPlan:plan-1',
