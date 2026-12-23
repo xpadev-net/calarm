@@ -197,6 +197,16 @@ jobs:
             exit 1
           fi
 
+      - name: Enable KVM for the Android emulator
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_android }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
       - name: Run Android emulator smoke
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_android }}
         id: android-smoke
@@ -250,14 +260,12 @@ jobs:
           sdkmanager="${sdk_root}/cmdline-tools/latest/bin/sdkmanager"
           avdmanager="${sdk_root}/cmdline-tools/latest/bin/avdmanager"
           emulator="${sdk_root}/emulator/emulator"
-          for tool_path in "${avdmanager}" "${emulator}"; do
-            if [[ ! -x "${tool_path}" ]]; then
-              write_android_blocked_summary \
-                "Required Android emulator tool was unavailable: ${tool_path}" \
-                "hosted runner environment"
-              exit 0
-            fi
-          done
+          if [[ ! -x "${avdmanager}" ]]; then
+            write_android_blocked_summary \
+              "Required Android emulator tool was unavailable: ${avdmanager}" \
+              "hosted runner environment"
+            exit 0
+          fi
 
           set +e
           run_with_timeout 180 bash -c '"$1" --list > "$2" 2>&1' \
@@ -331,6 +339,16 @@ jobs:
               "artifacts/native-smoke/logs/android-sdk-install.log"
             exit 0
           fi
+          # The emulator package is not preinstalled, so it can only be checked after the install.
+          if [[ ! -x "${emulator}" ]]; then
+            write_android_blocked_summary \
+              "Android emulator was still unavailable after installing it: ${emulator}" \
+              "artifacts/native-smoke/logs/android-sdk-install.log"
+            exit 1
+          fi
+          # Hosted images can point avdmanager and the emulator at different default AVD directories.
+          export ANDROID_AVD_HOME="${HOME}/.android/avd"
+          mkdir -p "${ANDROID_AVD_HOME}"
           set +e
           run_with_timeout 180 bash -o pipefail -c \
             'echo "no" | "$1" create avd --force --name "$2" --package "$3" --device "pixel_7" 2>&1 | tee "$4"' \
