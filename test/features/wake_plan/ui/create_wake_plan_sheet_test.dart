@@ -424,6 +424,49 @@ void main() {
     },
   );
 
+  testWidgets('editing a truncated series keeps its end date', (tester) async {
+    final until = CalendarDay(year: 2026, month: 8, day: 3);
+    final saved = <WakePlan>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CreateWakePlanSheet(
+            initialTarget: _target(),
+            now: DateTime(2026, 7, 8, 5, 30),
+            clock: () => DateTime(2026, 7, 8, 5, 30),
+            defaults: AppSettings.initial(),
+            existingWakePlans: const [],
+            existingWakePlan: WakePlan(
+              id: 'plan-1',
+              title: 'Wake',
+              targetTime: TimeOfDayMinutes.fromHourMinute(hour: 7, minute: 0),
+              startOffset: const Duration(minutes: 30),
+              interval: const Duration(minutes: 5),
+              repeatRule: RepeatRule.weekly({Weekday.monday}, until: until),
+              isEnabled: true,
+              status: WakePlanStatus.scheduled,
+              skipHolidays: false,
+              soundId: 'default',
+              vibrationEnabled: true,
+              createdAt: DateTime(2026, 7, 1),
+              updatedAt: DateTime(2026, 7, 1),
+            ),
+            onSave: (plan) {
+              saved.add(plan);
+              return Future.value(_failureResult());
+            },
+          ),
+        ),
+      ),
+    );
+
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(saved.single.repeatRule.until, until);
+  });
+
   testWidgets('ignores a delayed save completion after disposal', (
     tester,
   ) async {

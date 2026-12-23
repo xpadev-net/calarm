@@ -433,6 +433,36 @@ void main() {
       expect(gateway.cancelledOccurrences, isEmpty);
     });
 
+    test('deleting from the next occurrence onward succeeds', () async {
+      final database = WakePlanDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final gateway = FakeNativeAlarmGateway();
+      final repository = WakePlanRepository(database);
+      final subject = WakePlanService(
+        repository: repository,
+        nativeAlarmGateway: gateway,
+        clock: () => now,
+        coordinator: WakePlanMutationCoordinator(),
+      );
+      final plan = buildPlan(repeatRule: RepeatRule.weekly({Weekday.monday}));
+      await subject.createPlan(plan);
+
+      final result = await subject.deleteThisAndFollowing(
+        wakePlan: plan,
+        fromDay: monday,
+      );
+
+      expect(result.status, WakePlanSchedulingStatus.scheduled);
+      expect(gateway.inventoryRows, isEmpty);
+      final stored = await repository.fetchWakePlan(plan.id);
+      expect(stored!.repeatRule.until, monday);
+      final reconciled = await subject.reconcileSchedules();
+      expect(
+        reconciled.every((r) => r.status == WakePlanSchedulingStatus.scheduled),
+        isTrue,
+      );
+    });
+
     test('widening the window after shifting the time keeps alarms', () async {
       final database = WakePlanDatabase(NativeDatabase.memory());
       addTearDown(database.close);

@@ -434,15 +434,20 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
   }
 
   RepeatRule _buildRepeatRule() {
+    // The sheet has no end date field, so an edit keeps the series' one.
+    final until = widget.existingWakePlan?.repeatRule.until;
     switch (_repeatOption) {
       case _RepeatOption.oneTime:
         return RepeatRule.oneTime(_targetDay);
       case _RepeatOption.daily:
       case _RepeatOption.weekdays:
       case _RepeatOption.weekends:
-        return RepeatRule.weekly(_weekdaysForOption(_repeatOption));
+        return RepeatRule.weekly(
+          _weekdaysForOption(_repeatOption),
+          until: until,
+        );
       case _RepeatOption.custom:
-        return RepeatRule.weekly(_selectedWeekdays);
+        return RepeatRule.weekly(_selectedWeekdays, until: until);
     }
   }
 

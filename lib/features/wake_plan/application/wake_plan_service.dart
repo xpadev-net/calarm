@@ -2518,7 +2518,8 @@ class WakePlanService {
           ]),
         );
       }
-      if (desiredBundle.hasActiveExceptions) {
+      if (desiredBundle.hasActiveExceptions ||
+          !_requiresFutureOccurrence(plan)) {
         return _successfulReconciliationResult(
           plan: plan,
           occurrences: const [],
@@ -3063,9 +3064,12 @@ class WakePlanService {
   }
 
   bool _requiresFutureOccurrence(WakePlan plan) {
+    // A series truncated by "delete this and following" may have nothing left
+    // to ring, which is what the user asked for.
     return plan.isEnabled &&
         !plan.isDeleted &&
-        plan.status != WakePlanStatus.finished;
+        plan.status != WakePlanStatus.finished &&
+        plan.repeatRule.until == null;
   }
 
   WakePlanSchedulingResult _emptyScheduleFailureResult({
