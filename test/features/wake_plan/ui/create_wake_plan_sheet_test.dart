@@ -467,6 +467,180 @@ void main() {
     expect(saved.single.repeatRule.until, until);
   });
 
+  testWidgets('changing only weekdays keeps the plan zone and time', (
+    tester,
+  ) async {
+    const planZone = 'Pacific/Kiritimati';
+    // Monday 23:30 on the device, a later day in the plan's zone.
+    final deviceTarget = DateTime(2026, 7, 6, 23, 30);
+    final planTarget = dateMinuteInZone(deviceTarget, planZone);
+    final dayShift = planTarget.day.differenceInDays(
+      CalendarDay.fromDateTime(deviceTarget),
+    );
+    final saved = <WakePlan>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CreateWakePlanSheet(
+            initialTarget: WeekCalendarTapTarget(
+              day: CalendarDay.fromDateTime(deviceTarget),
+              time: planTarget.time,
+            ),
+            now: DateTime(2026, 7, 5, 12),
+            clock: () => DateTime(2026, 7, 5, 12),
+            defaults: AppSettings.initial(),
+            existingWakePlans: const [],
+            existingWakePlan: WakePlan(
+              id: 'plan-1',
+              title: 'Wake',
+              targetTime: planTarget.time,
+              startOffset: const Duration(minutes: 30),
+              interval: const Duration(minutes: 5),
+              repeatRule: RepeatRule.weekly({
+                Weekday.fromDateTimeValue(planTarget.day.weekday),
+              }),
+              isEnabled: true,
+              status: WakePlanStatus.scheduled,
+              soundId: defaultWakePlanSoundId,
+              vibrationEnabled: true,
+              createdAt: DateTime(2026, 7, 1),
+              updatedAt: DateTime(2026, 7, 1),
+              timeZoneId: planZone,
+            ),
+            onSave: (plan) {
+              saved.add(plan);
+              return Future.value(_failureResult());
+            },
+          ),
+        ),
+      ),
+    );
+
+    await tester.ensureVisible(find.widgetWithText(FilterChip, 'Wed'));
+    await tester.tap(find.widgetWithText(FilterChip, 'Wed'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(saved.single.timeZoneId, planZone);
+    expect(saved.single.targetTime, planTarget.time);
+    expect(
+      saved.single.repeatRule,
+      RepeatRule.weekly({
+        Weekday.monday,
+        Weekday.wednesday,
+      }).shiftedBy(dayShift),
+    );
+  });
+
+  testWidgets('repeating a one-time plan adopts the device zone and time', (
+    tester,
+  ) async {
+    const planZone = 'Pacific/Kiritimati';
+    final deviceTarget = DateTime(2026, 7, 6, 23, 30);
+    final planTarget = dateMinuteInZone(deviceTarget, planZone);
+    final saved = <WakePlan>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CreateWakePlanSheet(
+            initialTarget: WeekCalendarTapTarget(
+              day: CalendarDay.fromDateTime(deviceTarget),
+              time: planTarget.time,
+            ),
+            now: DateTime(2026, 7, 5, 12),
+            clock: () => DateTime(2026, 7, 5, 12),
+            defaults: AppSettings.initial(),
+            existingWakePlans: const [],
+            existingWakePlan: _plan(
+              id: 'plan-1',
+              targetDay: planTarget.day,
+              targetTime: planTarget.time,
+            ).copyWith(timeZoneId: planZone),
+            onSave: (plan) {
+              saved.add(plan);
+              return Future.value(_failureResult());
+            },
+          ),
+        ),
+      ),
+    );
+
+    await tester.ensureVisible(find.text('No repeat'));
+    await tester.tap(find.text('No repeat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Daily').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(saved.single.timeZoneId, deviceTimeZoneRequest);
+    expect(
+      saved.single.targetTime,
+      TimeOfDayMinutes.fromHourMinute(hour: 23, minute: 30),
+    );
+    expect(saved.single.repeatRule.weekdays, Weekday.values.toSet());
+  });
+
+  testWidgets('making a series one-time adopts the device zone and time', (
+    tester,
+  ) async {
+    const planZone = 'Pacific/Kiritimati';
+    final deviceTarget = DateTime(2026, 7, 6, 23, 30);
+    final planTarget = dateMinuteInZone(deviceTarget, planZone);
+    final saved = <WakePlan>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CreateWakePlanSheet(
+            initialTarget: WeekCalendarTapTarget(
+              day: CalendarDay.fromDateTime(deviceTarget),
+              time: planTarget.time,
+            ),
+            now: DateTime(2026, 7, 5, 12),
+            clock: () => DateTime(2026, 7, 5, 12),
+            defaults: AppSettings.initial(),
+            existingWakePlans: const [],
+            existingWakePlan:
+                _plan(
+                  id: 'plan-1',
+                  targetDay: planTarget.day,
+                  targetTime: planTarget.time,
+                ).copyWith(
+                  timeZoneId: planZone,
+                  repeatRule: RepeatRule.weekly(Weekday.values.toSet()),
+                ),
+            onSave: (plan) {
+              saved.add(plan);
+              return Future.value(_failureResult());
+            },
+          ),
+        ),
+      ),
+    );
+
+    await tester.ensureVisible(find.text('Daily'));
+    await tester.tap(find.text('Daily'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No repeat').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(saved.single.timeZoneId, deviceTimeZoneRequest);
+    expect(
+      saved.single.targetTime,
+      TimeOfDayMinutes.fromHourMinute(hour: 23, minute: 30),
+    );
+    expect(
+      saved.single.repeatRule,
+      RepeatRule.oneTime(CalendarDay.fromDateTime(deviceTarget)),
+    );
+  });
+
   testWidgets('ignores a delayed save completion after disposal', (
     tester,
   ) async {

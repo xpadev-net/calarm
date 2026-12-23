@@ -111,6 +111,10 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
       exceptions: widget.existingExceptions,
     );
     final isRepeating = plan.repeatRule.type != RepeatType.oneTime;
+    final referenceDay = zoneReferenceDay(plan, liveNow);
+    final deviceRepeatRule = plan.repeatRule.shiftedBy(
+      plan.deviceWallClock(referenceDay).day.differenceInDays(referenceDay),
+    );
     final actionsDisabled =
         _deleting ||
         _updatingOccurrenceAction ||
@@ -162,13 +166,13 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
               const SizedBox(height: 8),
               _InfoRow(
                 label: 'Wake target',
-                value: _dateTimeLabel(plan.targetAt(widget.target.targetDay)),
+                value: _dateTimeLabel(widget.target.targetAt),
               ),
               _InfoRow(
                 label: 'Next fire',
                 value: nextFire ?? 'No future alarm',
               ),
-              _InfoRow(label: 'Repeat', value: _repeatLabel(plan.repeatRule)),
+              _InfoRow(label: 'Repeat', value: _repeatLabel(deviceRepeatRule)),
               _InfoRow(
                 label: 'Window',
                 value:
@@ -216,6 +220,7 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
                   ),
                   for (final exception in widget.existingExceptions)
                     _ExceptionRow(
+                      plan: plan,
                       exception: exception,
                       updating: _updatingExceptionIds.contains(exception.id),
                       disabled: actionsDisabled,
@@ -284,7 +289,7 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
                     key: ValueKey('occurrence-toggle-${occurrence.id}'),
                     contentPadding: EdgeInsets.zero,
                     title: Text(
-                      _dateTimeLabel(occurrence.scheduledAt.toDateTime()),
+                      _dateTimeLabel(plan.instantOf(occurrence.scheduledAt)),
                     ),
                     subtitle: Text(occurrence.isUserDisabled ? 'Off' : 'On'),
                     value: !occurrence.isUserDisabled,
@@ -416,7 +421,7 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
       builder: (context) {
         return CreateWakePlanSheet(
           initialTarget: WeekCalendarTapTarget(
-            day: widget.target.targetDay,
+            day: plan.deviceWallClock(widget.target.targetDay).day,
             time: plan.targetTime,
           ),
           now: widget.now,
@@ -551,7 +556,8 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
     final plan = _wakePlan;
     final firstDate = widget.now.subtract(const Duration(days: 1));
     final lastDate = widget.now.add(const Duration(days: 365));
-    final currentTargetDay = widget.target.targetDay.startOfDay;
+    final current = plan.deviceWallClock(widget.target.targetDay);
+    final currentTargetDay = current.day.startOfDay;
     // A past occurrence's own day can fall before `firstDate` — clamp so
     // `initialDate` always satisfies showDatePicker's firstDate/lastDate
     // bounds instead of asserting.
@@ -572,24 +578,32 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
     final toTimeOfDay = await showTimePicker(
       context: context,
       initialTime: TimeOfDay(
-        hour: plan.targetTime.hour,
-        minute: plan.targetTime.minute,
+        hour: current.time.hour,
+        minute: current.time.minute,
       ),
     );
     if (toTimeOfDay == null || !mounted) {
       return;
     }
 
+    // The pickers show device time; a moved occurrence is stored in plan time.
+    final moved = plan.wallClockAt(
+      DateTime(
+        toDay.year,
+        toDay.month,
+        toDay.day,
+        toTimeOfDay.hour,
+        toTimeOfDay.minute,
+      ),
+    );
+
     await _updateOccurrenceAction(() async {
       try {
         return await widget.onMoveOccurrence(
           wakePlan: plan,
           fromDay: _originalDay,
-          toDay: CalendarDay.fromDateTime(toDay),
-          toTime: TimeOfDayMinutes.fromHourMinute(
-            hour: toTimeOfDay.hour,
-            minute: toTimeOfDay.minute,
-          ),
+          toDay: moved.day,
+          toTime: moved.time,
         );
       } on ArgumentError {
         return WakePlanSchedulingResult(
@@ -707,7 +721,9 @@ String? wakePlanResultNextFireLabel({
   if (futureOccurrences.isEmpty) {
     return null;
   }
-  return _dateTimeLabel(futureOccurrences.first.scheduledAt.toDateTime());
+  return _dateTimeLabel(
+    instantInZone(futureOccurrences.first.scheduledAt, timeZoneId),
+  );
 }
 
 String? wakePlanNextFireLabel({
@@ -769,8 +785,9 @@ DateTime? _earliestAlarmAtOrAfter(
     overrideTargetTime: overrideTargetTime,
   );
   for (final occurrence in instance.occurrences) {
-    if (!plan.instantOf(occurrence.scheduledAt).isBefore(now)) {
-      return occurrence.scheduledAt.toDateTime();
+    final instant = plan.instantOf(occurrence.scheduledAt);
+    if (!instant.isBefore(now)) {
+      return instant;
     }
   }
   return null;
@@ -800,15 +817,17 @@ String _weekdayLabels(Set<Weekday> weekdays) {
       .join(', ');
 }
 
-String _exceptionLabel(WakePlanOccurrenceException exception) {
-  return switch (exception.type) {
-    WakePlanOccurrenceExceptionType.skipped =>
-      'Skipped on ${_dateLabel(exception.originalDay)}',
-    WakePlanOccurrenceExceptionType.moved =>
-      'Moved from ${_dateLabel(exception.originalDay)} '
-          'to ${_dateLabel(exception.movedToDay!)}'
-          '${exception.movedToTargetTime == null ? '' : ' at ${exception.movedToTargetTime}'}',
-  };
+String _exceptionLabel(WakePlan plan, WakePlanOccurrenceException exception) {
+  final original = _dateLabel(plan.deviceWallClock(exception.originalDay).day);
+  if (exception.type == WakePlanOccurrenceExceptionType.skipped) {
+    return 'Skipped on $original';
+  }
+  final moved = plan.deviceWallClock(
+    exception.movedToDay!,
+    exception.movedToTargetTime,
+  );
+  return 'Moved from $original to ${_dateLabel(moved.day)}'
+      '${exception.movedToTargetTime == null ? '' : ' at ${moved.time}'}';
 }
 
 String _dateLabel(CalendarDay day) {
@@ -837,12 +856,14 @@ String _dateTimeLabel(DateTime dateTime) {
 
 class _ExceptionRow extends StatelessWidget {
   const _ExceptionRow({
+    required this.plan,
     required this.exception,
     required this.updating,
     required this.disabled,
     required this.onUndo,
   });
 
+  final WakePlan plan;
   final WakePlanOccurrenceException exception;
   final bool updating;
   final bool disabled;
@@ -854,7 +875,7 @@ class _ExceptionRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         children: [
-          Expanded(child: Text(_exceptionLabel(exception))),
+          Expanded(child: Text(_exceptionLabel(plan, exception))),
           TextButton(
             onPressed: disabled ? null : onUndo,
             child: updating

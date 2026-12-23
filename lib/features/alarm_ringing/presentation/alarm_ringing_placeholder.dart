@@ -128,7 +128,7 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
           ),
           _RingingMetric(
             label: 'Wake target',
-            value: _formatTime(snapshot.wakePlan.targetTime),
+            value: _formatTime(_deviceTargetTime(snapshot)),
           ),
           _RingingMetric(
             label: 'Alarm',
@@ -138,7 +138,9 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
             label: 'Next scheduled',
             value: snapshot.nextScheduledAt == null
                 ? 'None'
-                : _formatDateMinute(snapshot.nextScheduledAt!),
+                : _formatDateTime(
+                    snapshot.wakePlan.instantOf(snapshot.nextScheduledAt!),
+                  ),
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
@@ -263,9 +265,14 @@ String _formatDateTime(DateTime value) {
   return '$month/$day ${_formatClock(value.hour, value.minute)}';
 }
 
-String _formatDateMinute(DateMinute value) {
-  final dateTime = value.toDateTime();
-  return _formatDateTime(dateTime);
+TimeOfDayMinutes _deviceTargetTime(AlarmRingingSnapshot snapshot) {
+  final plan = snapshot.wakePlan;
+  final rings = snapshot.currentOccurrence.scheduledAt;
+  // An alarm later in the day than the target belongs to the next day's.
+  final targetDay = rings.time.compareTo(plan.targetTime) > 0
+      ? rings.day.addDays(1)
+      : rings.day;
+  return plan.deviceWallClock(targetDay).time;
 }
 
 String _formatTime(TimeOfDayMinutes value) {

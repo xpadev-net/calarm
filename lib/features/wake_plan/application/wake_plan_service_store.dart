@@ -3,6 +3,9 @@ import '../data/wake_plan_data.dart';
 import '../domain/wake_plan_domain.dart';
 
 abstract class WakePlanServiceStore {
+  /// Runs [action] so that the writes it makes persist together or not at all.
+  Future<T> transaction<T>(Future<T> Function() action);
+
   Future<WakePlan?> fetchWakePlan(String id);
 
   Future<WakePlanReconciliationSnapshot> fetchReconciliationSnapshot({
@@ -43,6 +46,11 @@ class WakePlanRepositoryServiceStore implements WakePlanServiceStore {
   WakePlanRepositoryServiceStore(this._repository);
 
   final WakePlanRepository _repository;
+
+  @override
+  Future<T> transaction<T>(Future<T> Function() action) {
+    return _repository.transaction(action);
+  }
 
   @override
   Future<WakePlan?> fetchWakePlan(String id) {

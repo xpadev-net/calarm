@@ -110,6 +110,11 @@ class WakePlanRepository {
 
   final WakePlanDatabase _database;
 
+  /// Runs [action] so that the writes it makes persist together or not at all.
+  Future<T> transaction<T>(Future<T> Function() action) {
+    return _database.transaction(action);
+  }
+
   Future<void> saveWakePlan(WakePlan plan) {
     return _database
         .into(_database.wakePlanRows)

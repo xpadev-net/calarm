@@ -90,6 +90,10 @@ class _WeekCalendarPlaceholderState
   String? _draftError;
   WakePlan? _submittedDraftPlan;
   late DateTime _now;
+  // Kept as values: a local DateTime reports them for the device's current zone,
+  // not for the one in force when it was read.
+  late Duration _zoneOffset;
+  late String _zoneName;
   Timer? _minuteBoundaryTimer;
   bool _isActive = false;
   bool _enteredBackground = false;
@@ -101,6 +105,8 @@ class _WeekCalendarPlaceholderState
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _now = ref.read(weekCalendarClockProvider)();
+    _zoneOffset = _now.timeZoneOffset;
+    _zoneName = _now.timeZoneName;
     final lifecycleState = WidgetsBinding.instance.lifecycleState;
     _isActive =
         lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
@@ -272,6 +278,13 @@ class _WeekCalendarPlaceholderState
       return;
     }
     final nextNow = ref.read(weekCalendarClockProvider)();
+    if (nextNow.timeZoneOffset != _zoneOffset ||
+        nextNow.timeZoneName != _zoneName) {
+      _zoneOffset = nextNow.timeZoneOffset;
+      _zoneName = nextNow.timeZoneName;
+      // Block layouts are cached per plan object and hold device times.
+      ref.invalidate(weekCalendarWakePlansProvider);
+    }
     if (nextNow == _now && !recenter) {
       return;
     }
@@ -535,6 +548,7 @@ class _WeekCalendarPlaceholderState
       }
 
       var action = _WakePlanDetailAction.edit;
+      var resultTimeZoneId = target.wakePlan.timeZoneId;
       final result = await showModalBottomSheet<WakePlanSchedulingResult>(
         context: context,
         isScrollControlled: true,
@@ -548,6 +562,7 @@ class _WeekCalendarPlaceholderState
             existingExceptions: existingExceptions,
             onEdit: (plan) {
               action = _WakePlanDetailAction.edit;
+              resultTimeZoneId = plan.timeZoneId;
               return _runDetailAction(ref, () => service.editPlan(plan));
             },
             onDelete: (id) {
@@ -612,7 +627,7 @@ class _WeekCalendarPlaceholderState
               result: result,
               now: now,
               action: action,
-              timeZoneId: target.wakePlan.timeZoneId,
+              timeZoneId: resultTimeZoneId,
             ),
           ),
         ),

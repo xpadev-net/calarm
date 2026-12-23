@@ -1764,6 +1764,160 @@ class WakePlanService {
     return dropped;
   }
 
+  /// Rewrites the exceptions of [plan] for a series that is about to be read
+  /// in device time instead of the plan's zone.
+  Future<
+    ({
+      List<WakePlanOccurrenceException> original,
+      List<WakePlanOccurrenceException> rezoned,
+    })
+  >
+  _moveExceptionsToDeviceTime(WakePlan plan, DateTime now) async {
+    final original = await _store.fetchExceptionsForPlan(plan.id);
+    final referenceDay = zoneReferenceDay(plan, now);
+    final dayShift = plan
+        .deviceWallClock(referenceDay)
+        .day
+        .differenceInDays(referenceDay);
+    final rezoned = [
+      for (final exception in original)
+        _inDeviceTime(exception, plan: plan, dayShift: dayShift),
+    ];
+    await _replaceExceptions(remove: original, save: rezoned);
+    return (original: original, rezoned: rezoned);
+  }
+
+  WakePlanOccurrenceException _inDeviceTime(
+    WakePlanOccurrenceException exception, {
+    required WakePlan plan,
+    required int dayShift,
+  }) {
+    final originalDay = exception.originalDay.addDays(dayShift);
+    final movedTime = exception.movedToTargetTime;
+    // Without a time of its own a move follows the series, whose dates shift.
+    if (movedTime == null) {
+      return exception.copyWith(
+        originalDay: originalDay,
+        movedToDay: exception.movedToDay?.addDays(dayShift),
+      );
+    }
+    final moved = plan.deviceWallClock(exception.movedToDay!, movedTime);
+    return exception.copyWith(
+      originalDay: originalDay,
+      movedToDay: moved.day,
+      movedToTargetTime: moved.time,
+    );
+  }
+
+  /// Keeps the rows of [from]'s zone from standing for other instants in [to]'s:
+  /// a row that would now read as an upcoming alarm at another time is retired,
+  /// and alarms the user turned off move to the ids their instants have now.
+  /// Returns the previous row of every id written, or null where there was none.
+  Future<Map<String, AlarmOccurrence?>> _rezoneOccurrences({
+    required WakePlan from,
+    required WakePlan to,
+    required DateTime now,
+  }) async {
+    final existing = {
+      for (final row in await _store.fetchOccurrencesForPlan(from.id))
+        row.id: row,
+    };
+    final written = <String, AlarmOccurrence>{};
+    final upcoming = <DateTime>[];
+    for (final row in existing.values) {
+      final instant = from.instantOf(row.scheduledAt);
+      final reread = to.instantOf(row.scheduledAt);
+      final turnedOff = row.isUserDisabled && instant.isAfter(now);
+      if (turnedOff) {
+        upcoming.add(instant);
+      }
+      // An alarm that already rang, for one, still holds its reservation.
+      final standsForAnother =
+          row.status != AlarmOccurrenceStatus.cancelled &&
+          !reread.isBefore(now) &&
+          !reread.isAtSameMomentAs(instant);
+      if (!turnedOff && !standsForAnother) {
+        continue;
+      }
+      // There is no deleting a row. A cancelled one is neither reused nor
+      // suppresses, and registering its id again raises the generation.
+      written[row.id] = row.copyWith(
+        status: AlarmOccurrenceStatus.cancelled,
+        platformAlarmId: null,
+        firedAt: null,
+        dismissedAt: null,
+        failureReason: null,
+        updatedAt: now,
+      );
+    }
+    for (final instant in upcoming) {
+      final scheduledAt = to.wallClockAt(instant);
+      final id = _occurrenceId(wakePlanId: to.id, scheduledAt: scheduledAt);
+      final row = written[id] ?? existing[id];
+      written[id] = row == null
+          ? AlarmOccurrence(
+              id: id,
+              wakePlanId: to.id,
+              scheduledAt: scheduledAt,
+              status: AlarmOccurrenceStatus.userDisabled,
+              createdAt: now,
+              updatedAt: now,
+            )
+          : row.copyWith(
+              status: AlarmOccurrenceStatus.userDisabled,
+              platformAlarmId: null,
+              firedAt: null,
+              dismissedAt: null,
+              failureReason: null,
+              updatedAt: now,
+            );
+    }
+    if (written.isNotEmpty) {
+      await _store.saveAlarmOccurrences(written.values);
+    }
+    return {for (final id in written.keys) id: existing[id]};
+  }
+
+  Future<void> _restoreMovedOccurrences(
+    String wakePlanId,
+    Map<String, AlarmOccurrence?> rowsBeforeMove,
+    DateTime now,
+  ) async {
+    final current = await _store.fetchOccurrencesForPlan(wakePlanId);
+    await _store.saveAlarmOccurrences([
+      for (final row in current)
+        if (rowsBeforeMove.containsKey(row.id))
+          (rowsBeforeMove[row.id] ??
+                  row.copyWith(
+                    status: AlarmOccurrenceStatus.cancelled,
+                    platformAlarmId: null,
+                    failureReason: null,
+                  ))
+              .copyWith(
+                // Generations only move forward.
+                reservationId: row.reservationId,
+                reservationGeneration: row.reservationGeneration,
+                updatedAt: now,
+              ),
+    ]);
+  }
+
+  Future<void> _replaceExceptions({
+    required List<WakePlanOccurrenceException> remove,
+    required List<WakePlanOccurrenceException> save,
+  }) async {
+    // Removed first: a shifted day can take the key of another exception.
+    for (final exception in remove) {
+      await _store.deleteOccurrenceException(
+        wakePlanId: exception.wakePlanId,
+        originalDay: exception.originalDay,
+      );
+    }
+    for (final exception in save) {
+      await _store.saveOccurrenceException(exception);
+    }
+  }
+
   Future<WakePlanSchedulingResult> _editPlan(
     WakePlan plan, {
     Future<void> Function()? onBeforeRestore,
@@ -1772,30 +1926,107 @@ class WakePlanService {
     final previousPlan = await _store.fetchWakePlan(plan.id);
     final pendingPlan = plan.copyWith(
       updatedAt: now,
-      timeZoneId: previousPlan?.timeZoneId,
+      timeZoneId: plan.timeZoneId == deviceTimeZoneRequest
+          ? await _newPlanTimeZoneId() ?? deviceTimeZoneRequest
+          : plan.timeZoneId ?? previousPlan?.timeZoneId,
     );
-    await _store.saveWakePlan(pendingPlan);
-    final droppedExceptions = await _resolveEditedExceptions(
-      wakePlanId: pendingPlan.id,
-      repeatRule: pendingPlan.repeatRule,
-    );
+    // Set when the series is about to be read in another zone than before.
+    final rezonedFrom =
+        previousPlan != null &&
+            previousPlan.timeZoneId != null &&
+            pendingPlan.timeZoneId != previousPlan.timeZoneId
+        ? previousPlan
+        : null;
+    // Reading a ringing alarm's row in another zone would take away its stop.
+    if (rezonedFrom != null) {
+      final inventory = await _loadNativeInventory();
+      final isRinging =
+          inventory?.rows.any(
+            (row) =>
+                row.wakePlanId == plan.id &&
+                row.status == NativeAlarmReservationStatus.ringing,
+          ) ??
+          false;
+      if (isRinging) {
+        return _failedMutationResult(
+          wakePlanId: plan.id,
+          status: WakePlanSchedulingStatus.cancelFailed,
+          scheduleResult: null,
+          cancelResult: null,
+          occurrences: const [],
+          warning: const WakePlanSchedulingWarning(
+            kind: WakePlanSchedulingWarningKind.cancelFailed,
+            message: 'Stop the ringing alarm before changing its time.',
+          ),
+        );
+      }
+    }
+    ({
+      List<WakePlanOccurrenceException> original,
+      List<WakePlanOccurrenceException> rezoned,
+    })?
+    rezonedExceptions;
+    var rowsBeforeMove = <String, AlarmOccurrence?>{};
+    var droppedExceptions = <WakePlanOccurrenceException>[];
 
-    Future<void> restoreExceptionsBeforeRestore() async {
+    // Days and times only mean something together with their zone, so a zone
+    // change is never saved in part.
+    Future<void> persistEdit() {
+      return _store.transaction(() async {
+        await _store.saveWakePlan(pendingPlan);
+        if (rezonedFrom != null) {
+          rezonedExceptions = await _moveExceptionsToDeviceTime(
+            rezonedFrom,
+            now,
+          );
+          rowsBeforeMove = await _rezoneOccurrences(
+            from: rezonedFrom,
+            to: pendingPlan,
+            now: now,
+          );
+        }
+        droppedExceptions = await _resolveEditedExceptions(
+          wakePlanId: pendingPlan.id,
+          repeatRule: pendingPlan.repeatRule,
+        );
+      });
+    }
+
+    // A zone change waits for the old zone's alarms to be cancelled, which also
+    // settles the pending ones before their rows are converted.
+    if (rezonedFrom == null) {
+      await persistEdit();
+    }
+
+    Future<void> restoreExceptionsBeforeRestore({
+      bool restorePreviousZone = true,
+    }) async {
       // Undo whatever this edit did to the exceptions table — both what it
       // dropped for no longer fitting the new rule, and (via the caller's
       // hook) whatever skipOccurrence/moveOccurrence itself just wrote —
       // before the occurrence bundle gets rebuilt against [previousPlan],
       // or that rebuild will look for a canonical occurrence on a day this
       // edit's exception state still excludes/relocates.
-      for (final exception in droppedExceptions) {
-        await _store.saveOccurrenceException(exception);
-      }
-      await onBeforeRestore?.call();
+      await _store.transaction(() async {
+        for (final exception in droppedExceptions) {
+          await _store.saveOccurrenceException(exception);
+        }
+        await onBeforeRestore?.call();
+        final moved = rezonedExceptions;
+        if (restorePreviousZone && rezonedFrom != null && moved != null) {
+          await _replaceExceptions(remove: moved.rezoned, save: moved.original);
+          await _restoreMovedOccurrences(pendingPlan.id, rowsBeforeMove, now);
+          await _store.saveWakePlan(rezonedFrom.copyWith(updatedAt: now));
+        }
+      });
     }
 
     final cancelResult = await _cancelFutureReservedOccurrences(
       wakePlanId: pendingPlan.id,
-      timeZoneId: pendingPlan.timeZoneId,
+      // The reservations being cancelled were made in the previous zone.
+      timeZoneId: previousPlan == null
+          ? pendingPlan.timeZoneId
+          : previousPlan.timeZoneId,
       now: now,
       usePlanCancel: false,
     );
@@ -1854,6 +2085,36 @@ class WakePlanService {
       );
     }
 
+    if (rezonedFrom != null) {
+      try {
+        await persistEdit();
+      } catch (_) {
+        final restoration = await _restoreCancelledOccurrences(
+          plan: rezonedFrom,
+          occurrences: cancelResult.successfullyCancelledOccurrences,
+          now: now,
+        );
+        if (restoration.isSuccess && restoration.persistenceError == null) {
+          rethrow;
+        }
+        // The old alarms are missing, which a plain save error would hide.
+        return _failedMutationResult(
+          wakePlanId: pendingPlan.id,
+          status: WakePlanSchedulingStatus.recoveryRequired,
+          scheduleResult: null,
+          cancelResult: cancelResult.cancelResult,
+          compensationScheduleResult: restoration.scheduleResult,
+          occurrences: restoration.occurrences,
+          databaseState: restoration.databaseStateKnown
+              ? WakePlanDatabaseState.persisted
+              : WakePlanDatabaseState.unknown,
+          persistenceError: restoration.persistenceError,
+          warning: WakePlanSchedulingWarning.recoveryRequired(
+            'Wake plan cancellation could not be fully compensated.',
+          ),
+        );
+      }
+    }
     final scheduleResult = await _generateAndSchedule(
       plan: pendingPlan,
       now: now,
@@ -1874,7 +2135,8 @@ class WakePlanService {
         // Native state is still unresolved here, but the exceptions table is
         // fully ours to control — restore it now rather than leaving this
         // edit's skip/move dropped while everything else waits on recovery.
-        await restoreExceptionsBeforeRestore();
+        // The plan stays as edited, so its exceptions stay in device time.
+        await restoreExceptionsBeforeRestore(restorePreviousZone: false);
         return _failedMutationResult(
           wakePlanId: scheduleResult.wakePlanId,
           status: WakePlanSchedulingStatus.recoveryRequired,
@@ -4064,6 +4326,15 @@ CalendarDay? nextWakePlanTargetDay({
   }
 
   return null;
+}
+
+/// The plan day whose offset to the device zone stands for the whole series,
+/// which can differ between dates around daylight saving transitions: the next
+/// upcoming one.
+CalendarDay zoneReferenceDay(WakePlan plan, DateTime now) {
+  return nextWakePlanTargetDay(plan: plan, now: now) ??
+      plan.repeatRule.oneTimeDate ??
+      plan.wallClockAt(now).day;
 }
 
 DateMinute _targetAtFor(

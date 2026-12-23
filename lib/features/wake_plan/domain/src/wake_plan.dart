@@ -3,6 +3,11 @@ import 'repeat_rule.dart';
 
 enum WakePlanStatus { scheduled, active, finished, skipped, deleted }
 
+/// Zone id of a plan handed to an edit whose days and times were entered in
+/// device time. Saving replaces it with the device's zone id; while unknown it
+/// reads as the device zone, like any id missing from the database.
+const String deviceTimeZoneRequest = '';
+
 const Duration minimumWakePlanInterval = Duration(minutes: 5);
 const Duration defaultWakePlanStartOffset = Duration(minutes: 60);
 const Duration maximumWakePlanStartOffset = Duration(hours: 3);
@@ -114,7 +119,15 @@ class WakePlan {
     return instantOf(DateMinute(day: day, time: targetTime));
   }
 
-  /// The target wall-clock time on [day], for display.
+  /// What the device shows when this plan reaches [time], or its target time,
+  /// on [day]. Use this for anything the user sees.
+  DateMinute deviceWallClock(CalendarDay day, [TimeOfDayMinutes? time]) {
+    return DateMinute.fromDateTime(
+      instantOf(DateMinute(day: day, time: time ?? targetTime)),
+    );
+  }
+
+  /// The target wall-clock time on [day] in this plan's own zone.
   DateTime targetAt(CalendarDay day) {
     return day.at(targetTime);
   }
