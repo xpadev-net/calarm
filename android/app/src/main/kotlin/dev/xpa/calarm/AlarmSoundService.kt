@@ -20,28 +20,31 @@ class AlarmSoundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val store = AlarmStore(this)
-        val ringing = currentlyRinging(this)
-        val current = ringing.maxByOrNull { it.scheduledAtMillis }
-        // A service started for the foreground has to enter it even when there
-        // is nothing left to ring.
-        val inForeground = try {
-            enterForeground(store, current)
-            true
-        } catch (error: RuntimeException) {
-            Log.e(TAG, "Failed to run the alarm sound service in the foreground.", error)
-            false
+    // Under the lock, so that a cancel either comes before the ringing rows are
+    // read, or stops the service once it is in the foreground.
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        AndroidAlarmMutationTransaction.run {
+            val store = AlarmStore(this)
+            val ringing = currentlyRinging(this)
+            val current = ringing.maxByOrNull { it.scheduledAtMillis }
+            // A service started for the foreground has to enter it even when there
+            // is nothing left to ring.
+            val inForeground = try {
+                enterForeground(store, current)
+                true
+            } catch (error: RuntimeException) {
+                Log.e(TAG, "Failed to run the alarm sound service in the foreground.", error)
+                false
+            }
+            // Cleared only now, so that a cancel cannot stop the service before this.
+            startPending = false
+            if (current == null || !inForeground) {
+                stopSelf()
+                return@run START_NOT_STICKY
+            }
+            player.play(vibrate = ringing.any { it.vibrationEnabled })
+            START_STICKY
         }
-        // Cleared only now, so that a cancel cannot stop the service before this.
-        startPending = false
-        if (current == null || !inForeground) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        player.play(vibrate = ringing.any { it.vibrationEnabled })
-        return START_STICKY
-    }
 
     override fun onDestroy() {
         player.stop()
