@@ -1705,7 +1705,11 @@ class WakePlanService {
           exception.isMoved &&
           until != null &&
           exception.movedToDay!.compareTo(until) >= 0;
-      if (!repeatRule.includes(exception.originalDay) || movedPastTruncation) {
+      // Skips and moves only exist within a repeating series. Kept on a
+      // one-time plan they would silently silence or relocate its only alarm.
+      if (repeatRule.type == RepeatType.oneTime ||
+          !repeatRule.includes(exception.originalDay) ||
+          movedPastTruncation) {
         await _store.deleteOccurrenceException(
           wakePlanId: wakePlanId,
           originalDay: exception.originalDay,
@@ -2541,6 +2545,11 @@ class WakePlanService {
             status: AlarmOccurrenceStatus.scheduled,
             platformAlarmId: null,
             failureReason: null,
+            // The native side rejects a retired generation.
+            reservationGeneration:
+                existing.status == AlarmOccurrenceStatus.cancelled
+                ? existing.reservationGeneration + 1
+                : existing.reservationGeneration,
             updatedAt: now,
           );
         })
@@ -2681,34 +2690,44 @@ class WakePlanService {
   }
 
   /// Future occurrences of a one-time plan that reconciliation still has to
-  /// register: interrupted mutations, rows whose native registration failed
-  /// (e.g. before a permission was granted), and every occurrence of a plan
-  /// that was saved without any.
+  /// register: interrupted mutations, and rows that are cancelled or failed
+  /// although the plan still wants them. If every row around the plan's date is
+  /// cancelled or failed (or there is none), the replacement rows were never
+  /// saved, and desired occurrences without a row are registered too. Rows of a
+  /// date the plan has since been moved away from don't count.
   Future<Set<String>> _oneTimeRecoveryOccurrenceIds({
     required WakePlan plan,
     required DateTime now,
     required List<AlarmOccurrence> persistedOccurrences,
   }) async {
-    final markerIds = {
-      for (final occurrence in persistedOccurrences)
-        if (_isEligibleRecoveryMarker(occurrence, now)) occurrence.id,
+    final persistedById = {
+      for (final occurrence in persistedOccurrences) occurrence.id: occurrence,
     };
-    final failedIds = {
-      for (final occurrence in persistedOccurrences)
-        if (occurrence.status == AlarmOccurrenceStatus.failed) occurrence.id,
-    };
-    if (persistedOccurrences.isNotEmpty && failedIds.isEmpty) {
-      return markerIds;
-    }
     final desiredIds = await _canonicalFutureOccurrenceIds(
       plan: plan,
       now: now,
     );
+    final unregisteredIds = desiredIds.where((id) {
+      final status = persistedById[id]?.status;
+      return status == AlarmOccurrenceStatus.cancelled ||
+          status == AlarmOccurrenceStatus.failed;
+    }).toSet();
+    final date = plan.repeatRule.oneTimeDate!;
+    final wasNeverSaved = persistedOccurrences
+        .where((occurrence) {
+          final day = occurrence.scheduledAt.day;
+          return day == date || day == date.addDays(-1);
+        })
+        .every(
+          (occurrence) =>
+              occurrence.status == AlarmOccurrenceStatus.cancelled ||
+              occurrence.status == AlarmOccurrenceStatus.failed,
+        );
     return {
-      ...markerIds,
-      ...persistedOccurrences.isEmpty
-          ? desiredIds
-          : desiredIds.intersection(failedIds),
+      for (final occurrence in persistedOccurrences)
+        if (_isEligibleRecoveryMarker(occurrence, now)) occurrence.id,
+      ...unregisteredIds,
+      if (wasNeverSaved) ...desiredIds.where((id) => persistedById[id] == null),
     };
   }
 

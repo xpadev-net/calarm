@@ -191,6 +191,57 @@ void main() {
       },
     );
 
+    test('registers a moved date whose old rows are cancelled', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      final subject = service(store: store, gateway: gateway);
+      await subject.createPlan(buildPlan());
+      // Left behind by an edit that never saved the replacement rows.
+      store.storedOccurrences = [
+        for (final occurrence in store.storedOccurrences)
+          occurrence.copyWith(
+            status: AlarmOccurrenceStatus.cancelled,
+            platformAlarmId: null,
+          ),
+      ];
+      store.wakePlans = [buildPlan(repeatRule: RepeatRule.oneTime(nextMonth))];
+      gateway.inventoryRows.clear();
+      gateway.scheduledRequests.clear();
+
+      await subject.reconcileSchedules();
+
+      expect(gateway.scheduledRequests, hasLength(4));
+    });
+
+    test('re-registers cancelled rows with a new generation', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      final subject = service(store: store, gateway: gateway);
+      await subject.createPlan(buildPlan());
+      await gateway.cancelOccurrences([
+        for (final row in gateway.inventoryRows.toList())
+          NativeAlarmCancelRequest(
+            occurrenceId: row.occurrenceId,
+            reservationId: row.reservationId,
+            reservationGeneration: row.reservationGeneration,
+            platformAlarmId: row.platformAlarmId,
+          ),
+      ]);
+      store.storedOccurrences = [
+        for (final occurrence in store.storedOccurrences)
+          occurrence.copyWith(
+            status: AlarmOccurrenceStatus.cancelled,
+            platformAlarmId: null,
+          ),
+      ];
+      store.wakePlans = [buildPlan()];
+
+      final results = await subject.reconcileSchedules();
+
+      expect(results.single.status, WakePlanSchedulingStatus.scheduled);
+      expect(gateway.inventoryRows, hasLength(4));
+    });
+
     test('reconciliation ignores a one-time plan that has passed', () async {
       final store = _LoggingWakePlanServiceStore();
       final gateway = FakeNativeAlarmGateway();
