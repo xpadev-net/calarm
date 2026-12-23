@@ -145,8 +145,11 @@ class WakePlanRestorationResult {
     required this.occurrences,
     this.databaseStateKnown = true,
     this.persistenceError,
+    this.toleratesAlarmLimit = false,
   });
 
+  /// Everything restorable within the OS alarm count limit was restored.
+  final bool toleratesAlarmLimit;
   final ScheduleResult? scheduleResult;
   final List<AlarmOccurrence> occurrences;
   final bool databaseStateKnown;
@@ -155,9 +158,11 @@ class WakePlanRestorationResult {
   bool get isSuccess =>
       persistenceError == null &&
       (scheduleResult == null ||
-          scheduleResult!.isSuccess &&
+          (scheduleResult!.isSuccess || toleratesAlarmLimit) &&
               occurrences.every(
                 (occurrence) =>
+                    toleratesAlarmLimit &&
+                        occurrence.failureReason == alarmLimitFailureReason ||
                     occurrence.status == AlarmOccurrenceStatus.scheduled &&
                         occurrence.platformAlarmId != null ||
                     occurrence.status ==

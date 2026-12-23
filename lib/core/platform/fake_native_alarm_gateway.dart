@@ -55,6 +55,11 @@ class FakeNativeAlarmGateway implements NativeAlarmGateway {
   final List<String> acknowledgedAlarmEventIds = <String>[];
   NativeAlarmInventoryFailureReason? inventoryFailureReason;
 
+  /// Mimics the iOS alarm count limit: a sooner alarm displaces the latest one.
+  int? alarmLimit;
+
+  final List<DateTime?> coverageNotices = <DateTime?>[];
+
   @override
   Future<NativeAlarmCapability> getCapability() async => capability;
 
@@ -148,6 +153,15 @@ class FakeNativeAlarmGateway implements NativeAlarmGateway {
         return result;
       }
 
+      if (relatedRows.isEmpty && !_makeRoom(request)) {
+        return ScheduleOccurrenceResult.failure(
+          occurrenceId: request.occurrenceId,
+          wakePlanId: request.wakePlanId,
+          reason: ScheduleFailureReason.alarmLimit,
+          reservationId: request.reservationId,
+          reservationGeneration: request.reservationGeneration,
+        );
+      }
       _upsertInventoryRow(request, platformAlarmId);
       return ScheduleOccurrenceResult.success(
         occurrenceId: request.occurrenceId,
@@ -162,6 +176,27 @@ class FakeNativeAlarmGateway implements NativeAlarmGateway {
       requests: occurrences,
       results: results,
     );
+  }
+
+  bool _makeRoom(NativeAlarmScheduleRequest request) {
+    final limit = alarmLimit;
+    if (limit == null || inventoryRows.length < limit) return true;
+    DateTime at(NativeAlarmInventoryRow row) =>
+        _activeRequests[row.reservationId]!.scheduledAt;
+    final latest = inventoryRows.reduce((a, b) => at(a).isAfter(at(b)) ? a : b);
+    if (!at(latest).isAfter(request.scheduledAt)) return false;
+    inventoryRows.remove(latest);
+    _activeRequests.remove(latest.reservationId);
+    _retiredReservations[latest.reservationId] = _FakeReservationRetirement(
+      wakePlanId: latest.wakePlanId,
+      generation: latest.reservationGeneration,
+    );
+    return true;
+  }
+
+  @override
+  Future<void> setCoverageNotice(DateTime? notifyAt) async {
+    coverageNotices.add(notifyAt);
   }
 
   @override

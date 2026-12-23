@@ -407,6 +407,18 @@ class MethodChannelNativeAlarmGateway implements NativeAlarmGateway {
     }
   }
 
+  @override
+  Future<void> setCoverageNotice(DateTime? notifyAt) async {
+    try {
+      await _invokeMap('setCoverageNotice', {
+        ..._basePayload(),
+        'notifyAtMillis': notifyAt?.millisecondsSinceEpoch,
+      });
+    } on MissingPluginException {
+      // Platforms without the notice simply do not show one.
+    }
+  }
+
   Future<Map<String, Object?>> _invokeMap(
     String method,
     Map<String, Object?> arguments,
@@ -709,6 +721,7 @@ ScheduleFailureReason _scheduleFailureReason(String value) {
     'permissionMissing' ||
     'PERMISSION_MISSING' => ScheduleFailureReason.permissionMissing,
     'osConstraint' || 'OS_CONSTRAINT' => ScheduleFailureReason.osConstraint,
+    'alarmLimit' => ScheduleFailureReason.alarmLimit,
     'invalidRequest' ||
     'INVALID_REQUEST' => ScheduleFailureReason.invalidRequest,
     'nativeError' || 'NATIVE_ERROR' => ScheduleFailureReason.nativeError,

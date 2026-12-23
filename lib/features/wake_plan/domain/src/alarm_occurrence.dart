@@ -14,6 +14,9 @@ enum AlarmOccurrenceStatus {
   failed,
 }
 
+/// Why an alarm beyond the OS alarm count limit has no reservation.
+const String alarmLimitFailureReason = 'alarmLimit';
+
 class AlarmOccurrence {
   factory AlarmOccurrence({
     required String id,
@@ -103,7 +106,11 @@ class AlarmOccurrence {
       return false;
     }
     return isUserDisabled ||
-        status == AlarmOccurrenceStatus.scheduled && hasNativeReservation;
+        status == AlarmOccurrenceStatus.scheduled && hasNativeReservation ||
+        // Left out by the alarm count limit: still on, and registered later.
+        status == AlarmOccurrenceStatus.failed &&
+            failureReason == alarmLimitFailureReason &&
+            !hasNativeReservation;
   }
 
   AlarmOccurrence copyWith({

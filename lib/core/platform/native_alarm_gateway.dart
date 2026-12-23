@@ -37,6 +37,10 @@ abstract class NativeAlarmGateway {
   ///
   /// Older plugins and unsupported platforms treat acknowledgement as a no-op.
   Future<void> acknowledgeAlarmEvents(List<String> eventIds) async {}
+
+  /// Replaces the notification that asks the user to open the app before the
+  /// reservations run out. Null removes it.
+  Future<void> setCoverageNotice(DateTime? notifyAt) async {}
 }
 
 enum NativeAlarmEventType { delivered, dismissed }
@@ -100,6 +104,9 @@ enum ScheduleOccurrenceStatus { success, failure }
 enum ScheduleFailureReason {
   permissionMissing,
   osConstraint,
+
+  /// The OS holds as many alarms as it allows.
+  alarmLimit,
   invalidRequest,
   nativeError,
   unavailable,
@@ -407,7 +414,8 @@ class ScheduleResult {
     return switch (reason) {
       ScheduleFailureReason.permissionMissing =>
         ScheduleResultStatus.permissionMissing,
-      ScheduleFailureReason.osConstraint => ScheduleResultStatus.osConstraint,
+      ScheduleFailureReason.osConstraint ||
+      ScheduleFailureReason.alarmLimit => ScheduleResultStatus.osConstraint,
       _ => ScheduleResultStatus.failure,
     };
   }

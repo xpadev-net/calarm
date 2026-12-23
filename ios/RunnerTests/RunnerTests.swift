@@ -1,3 +1,4 @@
+@_weakLinked import AlarmKit
 import Foundation
 import Flutter
 import UIKit
@@ -65,6 +66,96 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(fake.maxActiveSchedules, 1)
     XCTAssertEqual(fake.nativeAlarmIds, Set([platformAlarmId.uppercased()]))
     XCTAssertTrue(mirrorContains(platformAlarmId))
+  }
+
+  @available(iOS 26.0, *)
+  @MainActor
+  func testBridgeAlarmLimitKeepsNearestAlarms() async {
+    let fake = FakeAlarmKitNativeClient()
+    fake.alarmLimit = 1
+    let bridge = AlarmKitBridge(nativeClient: fake)
+    func request(_ name: String, _ offset: TimeInterval, sound: String = "default")
+      -> ScheduleRequest
+    {
+      let date = Date(timeIntervalSince1970: 1_900_000_000 + offset)
+      return ScheduleRequest(
+        occurrenceId: "occurrence-\(name)",
+        reservationId: "reservation-\(name)",
+        wakePlanId: "wake-plan-1",
+        scheduledAt: date,
+        targetAt: date,
+        soundId: sound,
+        vibrationEnabled: true
+      )
+    }
+    let farId = calarmPlatformAlarmId(for: "reservation-far")
+    let nearId = calarmPlatformAlarmId(for: "reservation-near")
+    clearMirror()
+    defer { clearMirror() }
+
+    let far = await bridge.scheduleAlarm(request("far", 3600))
+    XCTAssertEqual(far.status, "success")
+    let near = await bridge.scheduleAlarm(request("near", 0))
+    XCTAssertEqual(near.status, "success")
+    XCTAssertEqual(fake.nativeAlarmIds, Set([nearId.uppercased()]))
+    XCTAssertFalse(mirrorContains(farId))
+
+    let further = await bridge.scheduleAlarm(request("further", 7200))
+    XCTAssertEqual(further.failureReason, "alarmLimit")
+    XCTAssertNil(further.platformAlarmId)
+    XCTAssertEqual(fake.nativeAlarmIds, Set([nearId.uppercased()]))
+
+    // A request that never fit may return at the same generation, edited.
+    fake.alarmLimit = nil
+    let edited = await bridge.scheduleAlarm(request("further", 7200, sound: "other"))
+    XCTAssertEqual(edited.status, "success")
+  }
+
+  @available(iOS 26.0, *)
+  @MainActor
+  func testBridgeAlarmLimitKeepsTheFurtherAlarmWhenTheRetryFails() async {
+    let fake = FakeAlarmKitNativeClient()
+    fake.alarmLimit = 1
+    // The far alarm, the rejected request, then the retry that fails.
+    fake.failedScheduleAttempts = [3]
+    let bridge = AlarmKitBridge(nativeClient: fake)
+    func request(_ name: String, _ offset: TimeInterval) -> ScheduleRequest {
+      let date = Date(timeIntervalSince1970: 1_900_000_000 + offset)
+      return ScheduleRequest(
+        occurrenceId: "occurrence-\(name)",
+        reservationId: "reservation-\(name)",
+        wakePlanId: "wake-plan-1",
+        scheduledAt: date,
+        targetAt: date,
+        soundId: "default",
+        vibrationEnabled: true
+      )
+    }
+    let farId = calarmPlatformAlarmId(for: "reservation-far")
+    clearMirror()
+    defer { clearMirror() }
+
+    let far = await bridge.scheduleAlarm(request("far", 3600))
+    XCTAssertEqual(far.status, "success")
+    let near = await bridge.scheduleAlarm(request("near", 0))
+
+    XCTAssertEqual(near.status, "failure")
+    XCTAssertEqual(fake.nativeAlarmIds, Set([farId.uppercased()]))
+    XCTAssertTrue(mirrorContains(farId))
+  }
+
+  @available(iOS 26.0, *)
+  @MainActor
+  func testSetCoverageNoticeWithoutDateOnlyRemovesTheNotice() async {
+    let bridge = AlarmKitBridge(nativeClient: FakeAlarmKitNativeClient())
+
+    let response = await methodChannelValue(
+      bridge,
+      method: "setCoverageNotice",
+      arguments: ["schemaVersion": 1] as [String: Any?]
+    )
+
+    XCTAssertEqual((response as? [String: Any?])?["schemaVersion"] as? Int, 1)
   }
 
   @available(iOS 26.0, *)
@@ -2876,6 +2967,27 @@ class RunnerTests: XCTestCase {
 
   @available(iOS 26.0, *)
   @MainActor
+  func testReservationFirstSightingAtNonZeroGenerationIsAccepted() async {
+    let fake = FakeAlarmKitNativeClient()
+    let bridge = AlarmKitBridge(nativeClient: fake)
+    clearMirror()
+    defer { clearMirror() }
+
+    let request = makeScheduleRequest(
+      "reservation-first-sighting",
+      reservationGeneration: 3
+    )
+    let result = await bridge.scheduleAlarm(request)
+    XCTAssertEqual(result.status, "success")
+    XCTAssertEqual(fake.scheduleAttempts, 1)
+
+    let older = await bridge.scheduleAlarm(makeScheduleRequest(request.reservationId))
+    XCTAssertEqual(older.failureReason, "invalidRequest", "it is durable authority now")
+    XCTAssertEqual(fake.scheduleAttempts, 1)
+  }
+
+  @available(iOS 26.0, *)
+  @MainActor
   func testReservationRetirementSurvivesCancelAndAllowsOnlyHigherSamePlanGeneration() async {
     let fake = FakeAlarmKitNativeClient()
     let bridge = AlarmKitBridge(nativeClient: fake)
@@ -3101,6 +3213,7 @@ private final class FakeAlarmKitNativeClient: AlarmKitNativeClient {
   var gatedScheduleAttempts = Set<Int>()
   var gatedScheduleStartedAttempts = Set<Int>()
   var allowGatedSchedules = false
+  var alarmLimit: Int?
 
   func inventory() throws -> [NativeAlarmSnapshot] {
     inventoryCalls += 1
@@ -3145,6 +3258,9 @@ private final class FakeAlarmKitNativeClient: AlarmKitNativeClient {
         scheduledRequests.removeValue(forKey: id.uuidString.lowercased())
       }
       throw FakeError.scheduleFailed
+    }
+    if #available(iOS 26.0, *), let alarmLimit, nativeAlarmIds.count >= alarmLimit {
+      throw AlarmManager.AlarmError.maximumLimitReached
     }
     nativeAlarmIds.insert(id.uuidString)
     scheduledRequests[id.uuidString.lowercased()] = request
