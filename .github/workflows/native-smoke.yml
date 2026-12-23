@@ -417,6 +417,16 @@ jobs:
           fi
 
           adb shell input keyevent 82 || true
+          # Without these grants every schedule call returns permissionMissing. `flutter test`
+          # reinstalls over this APK with `-r`, which keeps them.
+          if ! { adb install -r -g build/app/outputs/flutter-apk/app-debug.apk \
+              && adb shell appops set dev.xpa.calarm SCHEDULE_EXACT_ALARM allow; } \
+              > "${SMOKE_ARTIFACT_ROOT}/logs/android-permission-grant.log" 2>&1; then
+            write_android_blocked_summary \
+              "Could not install the app and grant its alarm permissions." \
+              "artifacts/native-smoke/logs/android-permission-grant.log"
+            exit 1
+          fi
           flutter devices 2>&1 | tee "${SMOKE_ARTIFACT_ROOT}/logs/android-flutter-devices.log"
           if [[ "${api}" == "36" ]]; then
             evidence_label="NEAR_DEVICE"
