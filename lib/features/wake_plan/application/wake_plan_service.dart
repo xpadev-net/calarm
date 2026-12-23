@@ -1839,7 +1839,8 @@ class WakePlanService {
     );
     await _store.saveWakePlan(pendingPlan);
     final rezonedExceptions =
-        previousPlan?.timeZoneId != null &&
+        previousPlan != null &&
+            previousPlan.timeZoneId != null &&
             pendingPlan.timeZoneId != previousPlan.timeZoneId
         ? await _moveExceptionsToDeviceTime(previousPlan, now)
         : null;

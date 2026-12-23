@@ -473,7 +473,7 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
       timeZoneId: existingWakePlan?.timeZoneId == null
           ? null
           : keepsPlanTime
-          ? existingWakePlan.timeZoneId
+          ? existingWakePlan!.timeZoneId
           : deviceTimeZoneRequest,
     );
   }
