@@ -272,6 +272,11 @@ class _WeekCalendarPlaceholderState
       return;
     }
     final nextNow = ref.read(weekCalendarClockProvider)();
+    if (nextNow.timeZoneOffset != _now.timeZoneOffset ||
+        nextNow.timeZoneName != _now.timeZoneName) {
+      // Block layouts are cached per plan object and hold device times.
+      ref.invalidate(weekCalendarWakePlansProvider);
+    }
     if (nextNow == _now && !recenter) {
       return;
     }
@@ -535,6 +540,7 @@ class _WeekCalendarPlaceholderState
       }
 
       var action = _WakePlanDetailAction.edit;
+      var resultTimeZoneId = target.wakePlan.timeZoneId;
       final result = await showModalBottomSheet<WakePlanSchedulingResult>(
         context: context,
         isScrollControlled: true,
@@ -548,6 +554,7 @@ class _WeekCalendarPlaceholderState
             existingExceptions: existingExceptions,
             onEdit: (plan) {
               action = _WakePlanDetailAction.edit;
+              resultTimeZoneId = plan.timeZoneId;
               return _runDetailAction(ref, () => service.editPlan(plan));
             },
             onDelete: (id) {
@@ -612,7 +619,7 @@ class _WeekCalendarPlaceholderState
               result: result,
               now: now,
               action: action,
-              timeZoneId: target.wakePlan.timeZoneId,
+              timeZoneId: resultTimeZoneId,
             ),
           ),
         ),

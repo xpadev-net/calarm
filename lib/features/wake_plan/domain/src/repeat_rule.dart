@@ -83,6 +83,24 @@ class RepeatRule {
     };
   }
 
+  /// This rule with every day it names moved by [days].
+  RepeatRule shiftedBy(int days) {
+    if (days == 0) {
+      return this;
+    }
+    return RepeatRule._(
+      type: type,
+      oneTimeDate: oneTimeDate?.addDays(days),
+      weekdays: Set.unmodifiable({
+        for (final weekday in weekdays)
+          Weekday.fromDateTimeValue(
+            (weekday.dateTimeValue - 1 + days) % DateTime.daysPerWeek + 1,
+          ),
+      }),
+      until: until?.addDays(days),
+    );
+  }
+
   /// Truncates this rule so it no longer includes [day] or any day after it.
   /// If the rule is already truncated earlier than [day], the existing
   /// (earlier) truncation point wins — this can only ever shrink the series,

@@ -1764,6 +1764,67 @@ class WakePlanService {
     return dropped;
   }
 
+  /// Rewrites the exceptions of [plan] for a series that is about to be read
+  /// in device time instead of the plan's zone.
+  Future<
+    ({
+      List<WakePlanOccurrenceException> original,
+      List<WakePlanOccurrenceException> rezoned,
+    })
+  >
+  _moveExceptionsToDeviceTime(WakePlan plan, DateTime now) async {
+    final original = await _store.fetchExceptionsForPlan(plan.id);
+    final referenceDay = zoneReferenceDay(plan, now);
+    final dayShift = plan
+        .deviceWallClock(referenceDay)
+        .day
+        .differenceInDays(referenceDay);
+    final rezoned = [
+      for (final exception in original)
+        _inDeviceTime(exception, plan: plan, dayShift: dayShift),
+    ];
+    await _replaceExceptions(remove: original, save: rezoned);
+    return (original: original, rezoned: rezoned);
+  }
+
+  WakePlanOccurrenceException _inDeviceTime(
+    WakePlanOccurrenceException exception, {
+    required WakePlan plan,
+    required int dayShift,
+  }) {
+    final originalDay = exception.originalDay.addDays(dayShift);
+    final movedTime = exception.movedToTargetTime;
+    // Without a time of its own a move follows the series, whose dates shift.
+    if (movedTime == null) {
+      return exception.copyWith(
+        originalDay: originalDay,
+        movedToDay: exception.movedToDay?.addDays(dayShift),
+      );
+    }
+    final moved = plan.deviceWallClock(exception.movedToDay!, movedTime);
+    return exception.copyWith(
+      originalDay: originalDay,
+      movedToDay: moved.day,
+      movedToTargetTime: moved.time,
+    );
+  }
+
+  Future<void> _replaceExceptions({
+    required List<WakePlanOccurrenceException> remove,
+    required List<WakePlanOccurrenceException> save,
+  }) async {
+    // Removed first: a shifted day can take the key of another exception.
+    for (final exception in remove) {
+      await _store.deleteOccurrenceException(
+        wakePlanId: exception.wakePlanId,
+        originalDay: exception.originalDay,
+      );
+    }
+    for (final exception in save) {
+      await _store.saveOccurrenceException(exception);
+    }
+  }
+
   Future<WakePlanSchedulingResult> _editPlan(
     WakePlan plan, {
     Future<void> Function()? onBeforeRestore,
@@ -1772,15 +1833,24 @@ class WakePlanService {
     final previousPlan = await _store.fetchWakePlan(plan.id);
     final pendingPlan = plan.copyWith(
       updatedAt: now,
-      timeZoneId: previousPlan?.timeZoneId,
+      timeZoneId: plan.timeZoneId == deviceTimeZoneRequest
+          ? await _newPlanTimeZoneId() ?? deviceTimeZoneRequest
+          : plan.timeZoneId ?? previousPlan?.timeZoneId,
     );
     await _store.saveWakePlan(pendingPlan);
+    final rezonedExceptions =
+        previousPlan?.timeZoneId != null &&
+            pendingPlan.timeZoneId != previousPlan.timeZoneId
+        ? await _moveExceptionsToDeviceTime(previousPlan, now)
+        : null;
     final droppedExceptions = await _resolveEditedExceptions(
       wakePlanId: pendingPlan.id,
       repeatRule: pendingPlan.repeatRule,
     );
 
-    Future<void> restoreExceptionsBeforeRestore() async {
+    Future<void> restoreExceptionsBeforeRestore({
+      bool restorePreviousZone = true,
+    }) async {
       // Undo whatever this edit did to the exceptions table — both what it
       // dropped for no longer fitting the new rule, and (via the caller's
       // hook) whatever skipOccurrence/moveOccurrence itself just wrote —
@@ -1791,11 +1861,20 @@ class WakePlanService {
         await _store.saveOccurrenceException(exception);
       }
       await onBeforeRestore?.call();
+      if (restorePreviousZone && rezonedExceptions != null) {
+        await _replaceExceptions(
+          remove: rezonedExceptions.rezoned,
+          save: rezonedExceptions.original,
+        );
+      }
     }
 
     final cancelResult = await _cancelFutureReservedOccurrences(
       wakePlanId: pendingPlan.id,
-      timeZoneId: pendingPlan.timeZoneId,
+      // The reservations being cancelled were made in the previous zone.
+      timeZoneId: previousPlan == null
+          ? pendingPlan.timeZoneId
+          : previousPlan.timeZoneId,
       now: now,
       usePlanCancel: false,
     );
@@ -1874,7 +1953,8 @@ class WakePlanService {
         // Native state is still unresolved here, but the exceptions table is
         // fully ours to control — restore it now rather than leaving this
         // edit's skip/move dropped while everything else waits on recovery.
-        await restoreExceptionsBeforeRestore();
+        // The plan stays as edited, so its exceptions stay in device time.
+        await restoreExceptionsBeforeRestore(restorePreviousZone: false);
         return _failedMutationResult(
           wakePlanId: scheduleResult.wakePlanId,
           status: WakePlanSchedulingStatus.recoveryRequired,
@@ -4064,6 +4144,15 @@ CalendarDay? nextWakePlanTargetDay({
   }
 
   return null;
+}
+
+/// The plan day whose offset to the device zone stands for the whole series,
+/// which can differ between dates around daylight saving transitions: the next
+/// upcoming one.
+CalendarDay zoneReferenceDay(WakePlan plan, DateTime now) {
+  return nextWakePlanTargetDay(plan: plan, now: now) ??
+      plan.repeatRule.oneTimeDate ??
+      plan.wallClockAt(now).day;
 }
 
 DateMinute _targetAtFor(

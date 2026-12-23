@@ -51,6 +51,12 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
   bool _advancedExpanded = false;
   String? _scheduleWarning;
   late final String _sessionWakePlanId;
+  // The fields as first shown, and how many days the device's date is ahead of
+  // the plan zone's.
+  late final TimeOfDayMinutes _initialTargetTime;
+  late final _RepeatOption _initialOption;
+  late final Set<Weekday> _initialSelectedWeekdays;
+  var _deviceDayShift = 0;
   var _saveAttempt = 0;
 
   CalendarDay get _targetDay => widget.initialTarget.day;
@@ -59,15 +65,23 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
 
   DateTime get _currentNow => widget.clock?.call() ?? DateTime.now();
 
+  /// Whether an edited plan keeps its own zone, days and time, because the
+  /// user has not changed them from the device-time view of them.
+  bool get _keepsPlanTime =>
+      widget.existingWakePlan?.timeZoneId != null &&
+      _targetTime == _initialTargetTime &&
+      _repeatOption == _initialOption &&
+      _setEquals(_selectedWeekdays, _initialSelectedWeekdays);
+
   bool get _canProduceFutureSchedule {
     if (_repeatOption != _RepeatOption.oneTime) {
       return true;
     }
-    final target = DateMinute(day: _targetDay, time: _targetTime);
-    return instantInZone(
-      target,
-      widget.existingWakePlan?.timeZoneId,
-    ).isAfter(_currentNow);
+    final existing = widget.existingWakePlan;
+    final target = _keepsPlanTime
+        ? existing!.targetInstant(existing.repeatRule.oneTimeDate!)
+        : _targetAt;
+    return target.isAfter(_currentNow);
   }
 
   bool get _draftLocked =>
@@ -81,15 +95,24 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
     _startOffset =
         existingWakePlan?.startOffset ?? widget.defaults.defaultStartOffset;
     _interval = existingWakePlan?.interval ?? widget.defaults.defaultInterval;
-    _repeatOption = _initialRepeatOption(
-      existingWakePlan?.repeatRule,
-      widget.defaults,
-    );
-    _selectedWeekdays = _initialWeekdays(existingWakePlan?.repeatRule);
+    var repeatRule = existingWakePlan?.repeatRule;
+    var targetTime = existingWakePlan?.targetTime;
+    if (existingWakePlan != null && existingWakePlan.timeZoneId != null) {
+      final referenceDay = zoneReferenceDay(existingWakePlan, _currentNow);
+      final target = existingWakePlan.deviceWallClock(referenceDay);
+      _deviceDayShift = target.day.differenceInDays(referenceDay);
+      repeatRule = existingWakePlan.repeatRule.shiftedBy(_deviceDayShift);
+      targetTime = target.time;
+    }
+    _repeatOption = _initialRepeatOption(repeatRule, widget.defaults);
+    _selectedWeekdays = _initialWeekdays(repeatRule);
     if (_repeatOption == _RepeatOption.custom && _selectedWeekdays.isEmpty) {
       _selectedWeekdays = {Weekday.fromDateTimeValue(_targetDay.weekday)};
     }
-    _targetTime = existingWakePlan?.targetTime ?? widget.initialTarget.time;
+    _targetTime = targetTime ?? widget.initialTarget.time;
+    _initialTargetTime = _targetTime;
+    _initialOption = _repeatOption;
+    _initialSelectedWeekdays = _selectedWeekdays;
     _soundId = existingWakePlan?.soundId ?? widget.defaults.defaultSoundId;
     _vibrationEnabled =
         existingWakePlan?.vibrationEnabled ??
@@ -332,9 +355,11 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
   }
 
   List<_WakePlanOverlap> _findOverlaps() {
-    final draftPlan = _buildWakePlan(createdAt: widget.now);
-    final draftStart = draftPlan.startAt(widget.initialTarget.day);
-    final draftEnd = draftPlan.targetAt(widget.initialTarget.day);
+    final draftEnd = _targetAt;
+    final draftStart = targetStartAt(
+      targetAt: draftEnd,
+      startOffset: _startOffset,
+    );
     final draftStartDay = CalendarDay.fromDateTime(draftStart);
     final draftEndDay = CalendarDay.fromDateTime(draftEnd);
     final overlaps = <_WakePlanOverlap>[];
@@ -345,7 +370,9 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
       }
       final lookbackDays =
           (existingPlan.startOffset.inMinutes / TimeOfDayMinutes.minutesPerDay)
-              .ceil();
+              .ceil() +
+          // The plan zone's date can differ from the device's.
+          2;
       final firstTargetDay = draftStartDay.addDays(-lookbackDays);
       final lastTargetDay = draftEndDay.addDays(lookbackDays + 1);
 
@@ -358,8 +385,11 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
           continue;
         }
 
-        final existingStart = existingPlan.startAt(targetDay);
-        final existingEnd = existingPlan.targetAt(targetDay);
+        final existingEnd = existingPlan.targetInstant(targetDay);
+        final existingStart = targetStartAt(
+          targetAt: existingEnd,
+          startOffset: existingPlan.startOffset,
+        );
         if (draftStart.isBefore(existingEnd) &&
             existingStart.isBefore(draftEnd)) {
           overlaps.add(
@@ -417,13 +447,19 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
   }
 
   WakePlan _buildWakePlan({required DateTime createdAt}) {
-    final repeatRule = _buildRepeatRule();
     final existingWakePlan = widget.existingWakePlan;
+    final keepsPlanTime = _keepsPlanTime;
+    final targetTime = keepsPlanTime
+        ? existingWakePlan!.targetTime
+        : _targetTime;
+    final repeatRule = keepsPlanTime
+        ? existingWakePlan!.repeatRule
+        : _buildRepeatRule();
 
     return WakePlan(
       id: existingWakePlan?.id ?? _sessionWakePlanId,
-      title: 'Wake $_targetTime',
-      targetTime: _targetTime,
+      title: 'Wake $targetTime',
+      targetTime: targetTime,
       startOffset: _startOffset,
       interval: _interval,
       repeatRule: repeatRule,
@@ -434,12 +470,19 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
       vibrationEnabled: _vibrationEnabled,
       createdAt: existingWakePlan?.createdAt ?? createdAt,
       updatedAt: createdAt,
+      timeZoneId: existingWakePlan?.timeZoneId == null
+          ? null
+          : keepsPlanTime
+          ? existingWakePlan.timeZoneId
+          : deviceTimeZoneRequest,
     );
   }
 
   RepeatRule _buildRepeatRule() {
     // The sheet has no end date field, so an edit keeps the series' one.
-    final until = widget.existingWakePlan?.repeatRule.until;
+    final until = widget.existingWakePlan?.repeatRule.until?.addDays(
+      _deviceDayShift,
+    );
     switch (_repeatOption) {
       case _RepeatOption.oneTime:
         return RepeatRule.oneTime(_targetDay);

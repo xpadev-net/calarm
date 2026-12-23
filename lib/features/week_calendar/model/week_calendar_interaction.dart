@@ -343,7 +343,7 @@ class WeekCalendarWakePlanTapTarget {
   /// [WakePlanOccurrenceException].
   final CalendarDay originalDay;
 
-  DateTime get targetAt => wakePlan.targetAt(targetDay);
+  DateTime get targetAt => wakePlan.targetInstant(targetDay);
 }
 
 class WeekCalendarWakePlanBlock {
@@ -553,9 +553,7 @@ List<WeekCalendarWakePlanBlock> weekCalendarWakePlanBlocks({
     final exceptionsByOriginalDay = {
       for (final exception in exceptions) exception.originalDay: exception,
     };
-    final lookbackDays =
-        (wakePlan.startOffset.inMinutes / TimeOfDayMinutes.minutesPerDay)
-            .ceil();
+    final lookbackDays = _lookbackDays(wakePlan);
     final firstTargetDay = week.start.addDays(-lookbackDays);
     final lastTargetDayExclusive = week.endExclusive.addDays(lookbackDays);
 
@@ -610,9 +608,9 @@ void _addWakePlanDayBlocks({
   required DateTime visibleEnd,
   TimeOfDayMinutes? overrideTargetTime,
 }) {
-  final targetAt = overrideTargetTime == null
-      ? wakePlan.targetAt(targetDay)
-      : targetDay.at(overrideTargetTime);
+  final targetAt = wakePlan.instantOf(
+    DateMinute(day: targetDay, time: overrideTargetTime ?? wakePlan.targetTime),
+  );
   final startAt = targetStartAt(
     targetAt: targetAt,
     startOffset: wakePlan.startOffset,
@@ -677,9 +675,7 @@ List<WeekCalendarWakePlanBlock> weekCalendarWakePlanOverlayBlocks({
     final exceptionsByOriginalDay = {
       for (final exception in exceptions) exception.originalDay: exception,
     };
-    final lookbackDays =
-        (wakePlan.startOffset.inMinutes / TimeOfDayMinutes.minutesPerDay)
-            .ceil();
+    final lookbackDays = _lookbackDays(wakePlan);
     final firstTargetDay = window.start.addDays(-lookbackDays);
     final lastTargetDayExclusive = window.endExclusive.addDays(lookbackDays);
 
@@ -734,9 +730,9 @@ void _addWakePlanOverlayBlock({
   required DateTime visibleEnd,
   TimeOfDayMinutes? overrideTargetTime,
 }) {
-  final targetAt = overrideTargetTime == null
-      ? wakePlan.targetAt(targetDay)
-      : targetDay.at(overrideTargetTime);
+  final targetAt = wakePlan.instantOf(
+    DateMinute(day: targetDay, time: overrideTargetTime ?? wakePlan.targetTime),
+  );
   final startAt = targetStartAt(
     targetAt: targetAt,
     startOffset: wakePlan.startOffset,
@@ -767,6 +763,14 @@ void _addWakePlanOverlayBlock({
       occurrenceCount: occurrenceCount,
     ),
   );
+}
+
+/// How far outside the visible range a plan day can still reach into it: the
+/// wake window, plus the plan zone's date differing from the device's.
+int _lookbackDays(WakePlan wakePlan) {
+  return (wakePlan.startOffset.inMinutes / TimeOfDayMinutes.minutesPerDay)
+          .ceil() +
+      2;
 }
 
 int wakePlanOccurrenceCount(WakePlan wakePlan) {
