@@ -22,7 +22,6 @@ class AlarmSoundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val store = AlarmStore(this)
-        startPending = false
         val ringing = currentlyRinging(this)
         val current = ringing.maxByOrNull { it.scheduledAtMillis }
         // A service started for the foreground has to enter it even when there
@@ -34,6 +33,8 @@ class AlarmSoundService : Service() {
             Log.e(TAG, "Failed to run the alarm sound service in the foreground.", error)
             false
         }
+        // Cleared only now, so that a cancel cannot stop the service before this.
+        startPending = false
         if (current == null || !inForeground) {
             stopSelf()
             return START_NOT_STICKY
