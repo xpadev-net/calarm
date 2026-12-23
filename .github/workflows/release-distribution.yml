@@ -315,18 +315,8 @@ jobs:
           fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
-      - name: Cache Flutter, pub, and Gradle dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ${{ runner.tool_cache }}/flutter-${{ steps.flutter-version.outputs.version }}
-            ~/.pub-cache
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-android-${{ steps.flutter-version.outputs.version }}-${{ hashFiles('pubspec.lock', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-android-${{ steps.flutter-version.outputs.version }}-
-
+      # No actions/cache here: caches are writable by jobs that run unreviewed
+      # code, so this signing job builds from fresh downloads.
       - name: Set up Flutter
         shell: bash
         env:
@@ -429,6 +419,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_ios_testflight }}
+    environment: release-ios
     permissions:
       contents: read
 
@@ -461,18 +452,29 @@ jobs:
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           ref: refs/tags/${{ steps.release.outputs.tag }}
+          # Full history for the default-branch ancestry check below.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Verify checkout provenance
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            echo "::error::TestFlight uploads must be dispatched from ${DEFAULT_BRANCH}, not ${GITHUB_REF}"
+            exit 1
+          fi
           head_sha="$(git rev-parse HEAD)"
           tag_sha="$(git rev-list -n 1 "refs/tags/${RELEASE_TAG}")"
           if [[ "${head_sha}" != "${tag_sha}" ]]; then
             echo "::error::Checked out ${head_sha}, but release tag ${RELEASE_TAG} points to ${tag_sha}"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${head_sha}" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
+            echo "::error::Release tag ${RELEASE_TAG} points to ${head_sha}, which is not on ${DEFAULT_BRANCH}"
             exit 1
           fi
           echo "CALARM_RELEASE_TAG=${RELEASE_TAG}" >> "${GITHUB_ENV}"

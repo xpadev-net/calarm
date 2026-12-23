@@ -102,7 +102,8 @@ The iOS TestFlight job does not run on GitHub Release publication. It is manual 
 Behavior when explicitly enabled:
 
 - Fails fast if any required signing or App Store Connect secret is absent.
-- Checks out `refs/tags/<release_tag>` and fails if the checked-out commit does not match the tag commit.
+- Fails unless the workflow was dispatched from the default branch.
+- Checks out `refs/tags/<release_tag>` and fails if the checked-out commit does not match the tag commit or is not on the default branch.
 - Installs the Apple Distribution certificate into a temporary keychain.
 - Installs the App Store provisioning profile from a secret.
 - Writes the App Store Connect API private key under `$RUNNER_TEMP/private_keys`.
@@ -111,7 +112,13 @@ Behavior when explicitly enabled:
 - Uploads the resulting IPA with `xcrun altool --upload-app` using App Store Connect API-key authentication.
 - Uploads logs to the workflow run.
 
-Required GitHub secrets:
+The job runs in the `release-ios` GitHub Environment. Configure it before adding any iOS secret: GitHub creates a missing environment without protection rules when the job first runs.
+
+- Require at least one reviewer.
+- Limit deployment branches to the default branch (`master`). The rule applies to the ref the workflow is dispatched from, not to `release_tag`.
+- Store the secrets below in this environment, not as repository secrets. A workflow edited on another branch can drop the checks above but cannot bypass the environment's rules.
+
+Required GitHub secrets (environment-scoped):
 
 | Secret | Purpose |
 | --- | --- |
