@@ -721,6 +721,7 @@ ScheduleFailureReason _scheduleFailureReason(String value) {
     'permissionMissing' ||
     'PERMISSION_MISSING' => ScheduleFailureReason.permissionMissing,
     'osConstraint' || 'OS_CONSTRAINT' => ScheduleFailureReason.osConstraint,
+    'alarmLimit' => ScheduleFailureReason.alarmLimit,
     'invalidRequest' ||
     'INVALID_REQUEST' => ScheduleFailureReason.invalidRequest,
     'nativeError' || 'NATIVE_ERROR' => ScheduleFailureReason.nativeError,

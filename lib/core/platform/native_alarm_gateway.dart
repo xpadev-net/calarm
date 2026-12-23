@@ -104,6 +104,9 @@ enum ScheduleOccurrenceStatus { success, failure }
 enum ScheduleFailureReason {
   permissionMissing,
   osConstraint,
+
+  /// The OS holds as many alarms as it allows.
+  alarmLimit,
   invalidRequest,
   nativeError,
   unavailable,
@@ -411,7 +414,8 @@ class ScheduleResult {
     return switch (reason) {
       ScheduleFailureReason.permissionMissing =>
         ScheduleResultStatus.permissionMissing,
-      ScheduleFailureReason.osConstraint => ScheduleResultStatus.osConstraint,
+      ScheduleFailureReason.osConstraint ||
+      ScheduleFailureReason.alarmLimit => ScheduleResultStatus.osConstraint,
       _ => ScheduleResultStatus.failure,
     };
   }

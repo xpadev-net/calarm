@@ -436,6 +436,7 @@ String _scheduleFailureReasonText(ScheduleFailureReason? reason) {
   return switch (reason) {
     ScheduleFailureReason.permissionMissing => 'permission is missing',
     ScheduleFailureReason.osConstraint => 'the operating system blocked it',
+    ScheduleFailureReason.alarmLimit => 'the alarm limit was reached',
     ScheduleFailureReason.invalidRequest => 'the request was invalid',
     ScheduleFailureReason.nativeError => 'the native scheduler failed',
     ScheduleFailureReason.unavailable => 'test alarms are unavailable',

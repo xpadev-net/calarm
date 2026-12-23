@@ -1246,7 +1246,7 @@ final class AlarmKitBridge {
           && mirrorOwnsMatchingTuple(platformAlarmId, request: request)
           ? platformAlarmId
           : nil,
-        failureReason: "osConstraint",
+        failureReason: "alarmLimit",
         failureMessage: "AlarmKit maximum pending alarm limit was reached."
       )
     } catch {

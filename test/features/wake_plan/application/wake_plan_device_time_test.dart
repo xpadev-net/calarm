@@ -278,6 +278,51 @@ void main() {
       );
     });
 
+    test('turns on a moved alarm that iOS has never seen', () async {
+      gateway.rejectsNonZeroFirstSighting = true;
+      final iosService = WakePlanService(
+        repository: repository,
+        nativeAlarmGateway: gateway,
+        clock: () => now,
+        deviceTimeZoneId: () async => newYork,
+        coverageNoticeLead: const Duration(days: 3),
+        coordinator: WakePlanMutationCoordinator(),
+      );
+      // Monday 08:45 in Tokyo is Sunday 19:45 in New York.
+      final instant = DateTime.utc(2026, 7, 5, 23, 45);
+      final first = (await repository.fetchOccurrencesForPlan('plan-1'))
+          .singleWhere(
+            (row) =>
+                morning().instantOf(row.scheduledAt).isAtSameMomentAs(instant),
+          );
+      await iosService.setOccurrenceEnabled(
+        wakePlanId: 'plan-1',
+        occurrenceId: first.id,
+        enabled: false,
+      );
+      // Entered in New York so that the series keeps the same instants.
+      await iosService.editPlan(
+        morning().copyWith(
+          repeatRule: RepeatRule.weekly({Weekday.sunday}),
+          targetTime: TimeOfDayMinutes.fromHourMinute(hour: 20, minute: 0),
+          timeZoneId: deviceTimeZoneRequest,
+        ),
+      );
+      final moved = (await repository.fetchOccurrencesForPlan(
+        'plan-1',
+      )).singleWhere((row) => row.isUserDisabled && row.id != first.id);
+
+      final result = await iosService.setOccurrenceEnabled(
+        wakePlanId: 'plan-1',
+        occurrenceId: moved.id,
+        enabled: true,
+      );
+
+      expect(result.status, AlarmOccurrenceToggleStatus.enabled);
+      expect(gateway.scheduledRequests.last.occurrenceId, moved.id);
+      expect(gateway.scheduledRequests.last.reservationGeneration, 0);
+    });
+
     test('does not turn off another instant with the same numbers', () async {
       final first = (await repository.fetchOccurrencesForPlan('plan-1')).first;
       final turnedOff = await service.setOccurrenceEnabled(

@@ -101,7 +101,7 @@ class RunnerTests: XCTestCase {
     XCTAssertFalse(mirrorContains(farId))
 
     let further = await bridge.scheduleAlarm(request("further", 7200))
-    XCTAssertEqual(further.failureReason, "osConstraint")
+    XCTAssertEqual(further.failureReason, "alarmLimit")
     XCTAssertNil(further.platformAlarmId)
     XCTAssertEqual(fake.nativeAlarmIds, Set([nearId.uppercased()]))
 

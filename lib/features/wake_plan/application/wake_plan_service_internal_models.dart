@@ -162,8 +162,7 @@ class WakePlanRestorationResult {
               occurrences.every(
                 (occurrence) =>
                     toleratesAlarmLimit &&
-                        occurrence.failureReason ==
-                            ScheduleFailureReason.osConstraint.name ||
+                        occurrence.failureReason == alarmLimitFailureReason ||
                     occurrence.status == AlarmOccurrenceStatus.scheduled &&
                         occurrence.platformAlarmId != null ||
                     occurrence.status ==

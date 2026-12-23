@@ -236,6 +236,35 @@ void main() {
       );
     });
 
+    test('turns a never registered alarm off and on again', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway()..alarmLimit = 6;
+      final plan = buildPlan(repeatRule: RepeatRule.weekly({Weekday.monday}));
+      store.wakePlans = [plan];
+      final subject = iosService(store, gateway);
+      final leftOut = (await subject.createPlan(plan)).occurrences.last;
+      Future<AlarmOccurrenceToggleResult> toggle(bool enabled) =>
+          subject.setOccurrenceEnabled(
+            wakePlanId: plan.id,
+            occurrenceId: leftOut.id,
+            enabled: enabled,
+          );
+
+      await toggle(false);
+      // Still at the limit, then with room.
+      expect((await toggle(true)).status, AlarmOccurrenceToggleStatus.enabled);
+      await toggle(false);
+      gateway.alarmLimit = null;
+      final result = await toggle(true);
+
+      expect(result.status, AlarmOccurrenceToggleStatus.enabled);
+      expect(result.occurrence!.reservationGeneration, 0);
+      expect(
+        gateway.inventoryRows.map((row) => row.occurrenceId),
+        contains(leftOut.id),
+      );
+    });
+
     test('notifies before a fully switched off window ends', () async {
       final store = _LoggingWakePlanServiceStore();
       final gateway = FakeNativeAlarmGateway();

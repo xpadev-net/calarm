@@ -57,6 +57,15 @@ class FakeNativeAlarmGateway implements NativeAlarmGateway {
 
   /// Mimics the iOS alarm count limit: a sooner alarm displaces the latest one.
   int? alarmLimit;
+
+  /// Reservations only ever turned away by the limit. Like iOS, the fake knows
+  /// no earlier generation of these, so it accepts nothing but the first.
+  final Set<String> _neverAdmitted = <String>{};
+
+  /// Rejects any first sighting above generation zero, as iOS does. Off by
+  /// default for tests that seed rows registered before the fake existed.
+  bool rejectsNonZeroFirstSighting = false;
+  final Set<String> _admitted = <String>{};
   final List<DateTime?> coverageNotices = <DateTime?>[];
 
   @override
@@ -117,7 +126,14 @@ class FakeNativeAlarmGateway implements NativeAlarmGateway {
           ? true
           : retirement.wakePlanId == request.wakePlanId &&
                 request.reservationGeneration > retirement.generation;
-      if (!canRebind || (relatedRows.isEmpty && !canAdvanceRetirement)) {
+      final isUnknownGeneration =
+          request.reservationGeneration != 0 &&
+          (_neverAdmitted.contains(request.reservationId) ||
+              rejectsNonZeroFirstSighting &&
+                  !_admitted.contains(request.reservationId));
+      if (!canRebind ||
+          (relatedRows.isEmpty && !canAdvanceRetirement) ||
+          isUnknownGeneration) {
         return ScheduleOccurrenceResult.failure(
           occurrenceId: request.occurrenceId,
           wakePlanId: request.wakePlanId,
@@ -132,6 +148,8 @@ class FakeNativeAlarmGateway implements NativeAlarmGateway {
           ? ScheduleFailureReason.nativeError
           : globalFailureReason;
       if (occurrenceFailureReason != null) {
+        _neverAdmitted.remove(request.reservationId);
+        _admitted.add(request.reservationId);
         final failedPlatformAlarmId =
             scheduleFailureOccurrenceIdsWithPlatformAlarmIds.contains(
               request.occurrenceId,
@@ -153,14 +171,19 @@ class FakeNativeAlarmGateway implements NativeAlarmGateway {
       }
 
       if (relatedRows.isEmpty && !_makeRoom(request)) {
+        if (retirement == null && request.reservationGeneration == 0) {
+          _neverAdmitted.add(request.reservationId);
+        }
         return ScheduleOccurrenceResult.failure(
           occurrenceId: request.occurrenceId,
           wakePlanId: request.wakePlanId,
-          reason: ScheduleFailureReason.osConstraint,
+          reason: ScheduleFailureReason.alarmLimit,
           reservationId: request.reservationId,
           reservationGeneration: request.reservationGeneration,
         );
       }
+      _neverAdmitted.remove(request.reservationId);
+      _admitted.add(request.reservationId);
       _upsertInventoryRow(request, platformAlarmId);
       return ScheduleOccurrenceResult.success(
         occurrenceId: request.occurrenceId,
