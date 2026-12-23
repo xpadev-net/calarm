@@ -463,6 +463,32 @@ void main() {
       );
     });
 
+    test(
+      'registers vanished future alarms again with a new generation',
+      () async {
+        final database = WakePlanDatabase(NativeDatabase.memory());
+        addTearDown(database.close);
+        final gateway = FakeNativeAlarmGateway();
+        final subject = WakePlanService(
+          repository: WakePlanRepository(database),
+          nativeAlarmGateway: gateway,
+          clock: () => now,
+          coordinator: WakePlanMutationCoordinator(),
+        );
+        await subject.createPlan(buildPlan());
+        gateway.inventoryRows.clear();
+        gateway.scheduledRequests.clear();
+
+        await subject.reconcileSchedules();
+
+        expect(gateway.scheduledRequests, hasLength(4));
+        expect(
+          gateway.scheduledRequests.map((r) => r.reservationGeneration),
+          everyElement(1),
+        );
+      },
+    );
+
     test('widening the window after shifting the time keeps alarms', () async {
       final database = WakePlanDatabase(NativeDatabase.memory());
       addTearDown(database.close);
