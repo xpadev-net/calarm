@@ -1937,6 +1937,30 @@ class WakePlanService {
             pendingPlan.timeZoneId != previousPlan.timeZoneId
         ? previousPlan
         : null;
+    // Reading a ringing alarm's row in another zone would take away its stop.
+    if (rezonedFrom != null) {
+      final inventory = await _loadNativeInventory();
+      final isRinging =
+          inventory?.rows.any(
+            (row) =>
+                row.wakePlanId == plan.id &&
+                row.status == NativeAlarmReservationStatus.ringing,
+          ) ??
+          false;
+      if (isRinging) {
+        return _failedMutationResult(
+          wakePlanId: plan.id,
+          status: WakePlanSchedulingStatus.cancelFailed,
+          scheduleResult: null,
+          cancelResult: null,
+          occurrences: const [],
+          warning: const WakePlanSchedulingWarning(
+            kind: WakePlanSchedulingWarningKind.cancelFailed,
+            message: 'Stop the ringing alarm before changing its time.',
+          ),
+        );
+      }
+    }
     ({
       List<WakePlanOccurrenceException> original,
       List<WakePlanOccurrenceException> rezoned,

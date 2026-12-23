@@ -1,4 +1,5 @@
 import 'package:calarm/core/platform/fake_native_alarm_gateway.dart';
+import 'package:calarm/core/platform/native_alarm_gateway.dart';
 import 'package:calarm/core/time/time.dart';
 import 'package:calarm/features/wake_plan/application/wake_plan_service.dart';
 import 'package:calarm/features/wake_plan/data/wake_plan_data.dart';
@@ -78,6 +79,30 @@ void main() {
 
     tearDown(() async {
       await database.close();
+    });
+
+    test('a ringing alarm blocks a change of zone', () async {
+      final row = (await repository.fetchOccurrencesForPlan('plan-1')).first;
+      gateway.inventoryRows.add(
+        NativeAlarmInventoryRow(
+          reservationId: row.reservationId,
+          occurrenceId: row.id,
+          wakePlanId: row.wakePlanId,
+          platformAlarmId: 'ringing-alarm',
+          status: NativeAlarmReservationStatus.ringing,
+        ),
+      );
+
+      final result = await service.editPlan(
+        plan().copyWith(timeZoneId: deviceTimeZoneRequest),
+      );
+
+      expect(result.isSuccess, isFalse);
+      expect(
+        (await repository.fetchWakePlan('plan-1'))!.timeZoneId,
+        plan().timeZoneId,
+      );
+      expect(gateway.scheduledRequests, isEmpty);
     });
 
     test('rings at the time entered on the device', () async {
