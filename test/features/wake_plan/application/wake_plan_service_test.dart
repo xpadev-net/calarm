@@ -396,6 +396,43 @@ void main() {
       );
     });
 
+    test('a ringing occurrence moved to a custom time is kept', () async {
+      final plan = buildPlan(repeatRule: RepeatRule.weekly({Weekday.monday}));
+      // 06:52 is off both the normal time's window and its interval grid.
+      final ringing = buildOccurrence(
+        id: 'plan-1:20640:412',
+        time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 52),
+        status: AlarmOccurrenceStatus.ringing,
+        platformAlarmId: 'native-moved',
+        firedAt: DateTime(2026, 7, 6, 6, 52),
+      );
+      final exception = WakePlanOccurrenceException(
+        wakePlanId: plan.id,
+        originalDay: monday,
+        type: WakePlanOccurrenceExceptionType.moved,
+        movedToDay: monday,
+        movedToTargetTime: TimeOfDayMinutes.fromHourMinute(hour: 7, minute: 2),
+        createdAt: now,
+        updatedAt: now,
+      );
+      final store = _LoggingWakePlanServiceStore()
+        ..wakePlans = [plan]
+        ..storedOccurrences = [ringing]
+        ..exceptionsById[exception.id] = exception;
+      final gateway = FakeNativeAlarmGateway()
+        ..inventoryRows.add(
+          inventoryRow(ringing, platformAlarmId: 'native-moved'),
+        );
+
+      await service(
+        store: store,
+        gateway: gateway,
+        clockNow: DateTime(2026, 7, 6, 6, 53),
+      ).reconcileSchedules();
+
+      expect(gateway.cancelledOccurrences, isEmpty);
+    });
+
     test('widening the window after shifting the time keeps alarms', () async {
       final database = WakePlanDatabase(NativeDatabase.memory());
       addTearDown(database.close);
