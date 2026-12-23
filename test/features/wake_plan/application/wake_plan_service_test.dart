@@ -122,6 +122,245 @@ void main() {
     );
   }
 
+  group('WakePlanService one-time plans', () {
+    final nextMonth = CalendarDay(year: 2026, month: 8, day: 10);
+
+    test('registers a one-time plan beyond the rolling horizon', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+
+      final result = await service(
+        store: store,
+        gateway: gateway,
+      ).createPlan(buildPlan(repeatRule: RepeatRule.oneTime(nextMonth)));
+
+      expect(result.status, WakePlanSchedulingStatus.scheduled);
+      expect(gateway.scheduledRequests.map((request) => request.scheduledAt), [
+        DateTime(2026, 8, 10, 6, 45),
+        DateTime(2026, 8, 10, 6, 50),
+        DateTime(2026, 8, 10, 6, 55),
+        DateTime(2026, 8, 10, 7),
+      ]);
+    });
+
+    test(
+      'reconciliation registers occurrences that were never saved',
+      () async {
+        final store = _LoggingWakePlanServiceStore();
+        final gateway = FakeNativeAlarmGateway();
+        store.wakePlans = [
+          buildPlan(repeatRule: RepeatRule.oneTime(nextMonth)),
+        ];
+
+        final results = await service(
+          store: store,
+          gateway: gateway,
+        ).reconcileSchedules();
+
+        expect(results.single.status, WakePlanSchedulingStatus.scheduled);
+        expect(gateway.scheduledRequests, hasLength(4));
+      },
+    );
+
+    test(
+      'reconciliation retries registration once permission is granted',
+      () async {
+        final store = _LoggingWakePlanServiceStore();
+        final gateway = FakeNativeAlarmGateway(
+          capability: const NativeAlarmCapability(
+            permissionStatus: NativeAlarmPermissionStatus.denied,
+            canScheduleAlarms: false,
+            canRequestPermission: true,
+          ),
+        );
+        final subject = service(store: store, gateway: gateway);
+        await subject.createPlan(buildPlan());
+        store.wakePlans = [buildPlan()];
+
+        gateway.capability = const NativeAlarmCapability(
+          permissionStatus: NativeAlarmPermissionStatus.authorized,
+          canScheduleAlarms: true,
+          canRequestPermission: true,
+          supportsInventory: true,
+        );
+        gateway.scheduledRequests.clear();
+        final results = await subject.reconcileSchedules();
+
+        expect(results.single.status, WakePlanSchedulingStatus.scheduled);
+        expect(gateway.scheduledRequests, hasLength(4));
+      },
+    );
+
+    test('registers a moved date whose old rows are cancelled', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      final subject = service(store: store, gateway: gateway);
+      await subject.createPlan(buildPlan());
+      // Left behind by an edit that never saved the replacement rows.
+      store.storedOccurrences = [
+        for (final occurrence in store.storedOccurrences)
+          occurrence.copyWith(
+            status: AlarmOccurrenceStatus.cancelled,
+            platformAlarmId: null,
+          ),
+      ];
+      store.wakePlans = [buildPlan(repeatRule: RepeatRule.oneTime(nextMonth))];
+      gateway.inventoryRows.clear();
+      gateway.scheduledRequests.clear();
+
+      final results = await subject.reconcileSchedules();
+
+      expect(results.single.status, WakePlanSchedulingStatus.scheduled);
+      expect(gateway.scheduledRequests.map((request) => request.scheduledAt), [
+        DateTime(2026, 8, 10, 6, 45),
+        DateTime(2026, 8, 10, 6, 50),
+        DateTime(2026, 8, 10, 6, 55),
+        DateTime(2026, 8, 10, 7),
+      ]);
+    });
+
+    test('re-registers cancelled rows with a new generation', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      final subject = service(store: store, gateway: gateway);
+      await subject.createPlan(buildPlan());
+      await gateway.cancelOccurrences([
+        for (final row in gateway.inventoryRows.toList())
+          NativeAlarmCancelRequest(
+            occurrenceId: row.occurrenceId,
+            reservationId: row.reservationId,
+            reservationGeneration: row.reservationGeneration,
+            platformAlarmId: row.platformAlarmId,
+          ),
+      ]);
+      store.storedOccurrences = [
+        for (final occurrence in store.storedOccurrences)
+          occurrence.copyWith(
+            status: AlarmOccurrenceStatus.cancelled,
+            platformAlarmId: null,
+          ),
+      ];
+      store.wakePlans = [buildPlan()];
+
+      final results = await subject.reconcileSchedules();
+
+      expect(results.single.status, WakePlanSchedulingStatus.scheduled);
+      expect(gateway.inventoryRows, hasLength(4));
+    });
+
+    test('registers added occurrences beside a turned-off one', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      final wider = buildPlan(startOffset: const Duration(minutes: 30));
+      store
+        ..wakePlans = [wider]
+        // An interrupted widening: old rows cancelled, one turned off.
+        ..storedOccurrences = [
+          buildOccurrence(
+            id: 'plan-1:20640:405',
+            time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 45),
+            status: AlarmOccurrenceStatus.userDisabled,
+            platformAlarmId: null,
+          ),
+          buildOccurrence(
+            id: 'plan-1:20640:420',
+            status: AlarmOccurrenceStatus.cancelled,
+            platformAlarmId: null,
+          ),
+        ];
+
+      await service(store: store, gateway: gateway).reconcileSchedules();
+
+      expect(gateway.scheduledRequests.map((request) => request.scheduledAt), [
+        DateTime(2026, 7, 6, 6, 30),
+        DateTime(2026, 7, 6, 6, 35),
+        DateTime(2026, 7, 6, 6, 40),
+        DateTime(2026, 7, 6, 6, 50),
+        DateTime(2026, 7, 6, 6, 55),
+        DateTime(2026, 7, 6, 7),
+      ]);
+    });
+
+    test('registers a new date when all old rows were turned off', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      store
+        ..wakePlans = [buildPlan(repeatRule: RepeatRule.oneTime(nextMonth))]
+        // The edit stopped before the new date's rows were saved.
+        ..storedOccurrences = [
+          buildOccurrence(
+            id: 'plan-1:20640:420',
+            status: AlarmOccurrenceStatus.userDisabled,
+            platformAlarmId: null,
+          ),
+        ];
+
+      await service(store: store, gateway: gateway).reconcileSchedules();
+
+      expect(gateway.scheduledRequests, hasLength(4));
+    });
+
+    test('reconciliation ignores a one-time plan that has passed', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      store.wakePlans = [buildPlan()];
+
+      final results = await service(
+        store: store,
+        gateway: gateway,
+        clockNow: DateTime(2026, 7, 7),
+      ).reconcileSchedules();
+
+      expect(results, isEmpty);
+      expect(gateway.scheduledRequests, isEmpty);
+    });
+
+    test('does not report success when the date has passed', () async {
+      final result = await service(
+        store: _LoggingWakePlanServiceStore(),
+        gateway: FakeNativeAlarmGateway(),
+        clockNow: DateTime(2026, 7, 7),
+      ).createPlan(buildPlan());
+
+      expect(result.status, WakePlanSchedulingStatus.scheduleFailed);
+    });
+  });
+
+  group('WakePlanService edited identities', () {
+    test('widening the window after shifting the time keeps alarms', () async {
+      final database = WakePlanDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final gateway = FakeNativeAlarmGateway();
+      final subject = WakePlanService(
+        repository: WakePlanRepository(database),
+        nativeAlarmGateway: gateway,
+        clock: () => now,
+        coordinator: WakePlanMutationCoordinator(),
+      );
+      final eight = TimeOfDayMinutes.fromHourMinute(hour: 8, minute: 0);
+
+      await subject.createPlan(buildPlan());
+      await subject.editPlan(buildPlan(targetTimeOverride: eight));
+      final result = await subject.editPlan(
+        buildPlan(
+          targetTimeOverride: eight,
+          startOffset: const Duration(hours: 1),
+        ),
+      );
+      final reconciled = await subject.reconcileSchedules();
+
+      expect(result.status, WakePlanSchedulingStatus.scheduled);
+      expect(
+        reconciled.every((r) => r.status == WakePlanSchedulingStatus.scheduled),
+        isTrue,
+      );
+      expect(gateway.inventoryRows, hasLength(13));
+      for (final row in gateway.inventoryRows) {
+        expect(row.reservationId, row.occurrenceId);
+      }
+    });
+  });
+
   group('WakePlanService createPlan', () {
     test(
       'saves plan, generates occurrences, schedules them, and persists ids',
@@ -5580,11 +5819,10 @@ void main() {
         expect(gateway.cancelledOccurrences.map((request) => request.idLabel), [
           'old-future-1/authoritative-native-id',
         ]);
-        final rebound = gateway.inventoryRows
-            .where((row) => row.reservationId == occurrence.id)
-            .single;
-        expect(rebound.occurrenceId, isNot(occurrence.id));
-        expect(rebound.reservationGeneration, 1);
+        expect(
+          gateway.inventoryRows.map((row) => row.reservationId),
+          isNot(contains(occurrence.id)),
+        );
       },
     );
 
@@ -5763,60 +6001,6 @@ void main() {
               .singleWhere((occurrence) => occurrence.id == 'plan-1:20640:410')
               .status,
           AlarmOccurrenceStatus.userDisabled,
-        );
-      },
-    );
-
-    test(
-      'recreates a historical occurrence above the slot high water mark',
-      () async {
-        final plan = buildPlan();
-        final historical = buildOccurrence(
-          id: 'plan-1:20640:405',
-          time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 45),
-          reservationId: 'stable-round-trip-slot',
-          reservationGeneration: 0,
-          status: AlarmOccurrenceStatus.cancelled,
-          platformAlarmId: null,
-        );
-        final current = buildOccurrence(
-          id: 'replacement-occurrence',
-          time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 45),
-          reservationId: historical.reservationId,
-          reservationGeneration: 1,
-          platformAlarmId: 'native-replacement',
-        );
-        final store = _LoggingWakePlanServiceStore(currentPlan: plan)
-          ..reservedOccurrences = [current]
-          ..storedOccurrences = [historical, current];
-        final gateway = FakeNativeAlarmGateway()
-          ..inventoryRows.add(
-            NativeAlarmInventoryRow(
-              reservationId: current.reservationId,
-              reservationGeneration: current.reservationGeneration,
-              occurrenceId: current.id,
-              wakePlanId: current.wakePlanId,
-              platformAlarmId: current.platformAlarmId!,
-              status: NativeAlarmReservationStatus.scheduled,
-            ),
-          );
-
-        final result = await service(
-          store: store,
-          gateway: gateway,
-        ).editPlan(plan.copyWith(soundId: 'round-trip-edit'));
-
-        expect(result.status, WakePlanSchedulingStatus.scheduled);
-        final recreated = gateway.scheduledRequests.singleWhere(
-          (request) => request.occurrenceId == historical.id,
-        );
-        expect(recreated.reservationId, historical.reservationId);
-        expect(recreated.reservationGeneration, 2);
-        expect(
-          gateway.inventoryRows.where(
-            (row) => row.reservationId == historical.reservationId,
-          ),
-          hasLength(1),
         );
       },
     );
@@ -6382,7 +6566,7 @@ void main() {
         expect(gateway.scheduledRequests, hasLength(5));
         expect(gateway.cancelledOccurrences.map((request) => request.idLabel), [
           'old-future-1/old-native-1',
-          'plan-1:20640:435/platform-old-future-1',
+          'plan-1:20640:435/platform-plan-1:20640:435',
           'plan-1:20640:445/platform-plan-1:20640:445',
           'plan-1:20640:450/platform-plan-1:20640:450',
         ]);
@@ -6524,7 +6708,7 @@ void main() {
           gateway.scheduledRequests.last.reservationId,
           'plan-1:20640:1380',
         );
-        expect(gateway.scheduledRequests.last.reservationGeneration, 2);
+        expect(gateway.scheduledRequests.last.reservationGeneration, 1);
         expect(gateway.scheduledRequests.last.targetAt, DateTime(2026, 7, 7));
       },
     );
@@ -6970,7 +7154,7 @@ void main() {
           ],
           cancelFailuresByCall: [
             {},
-            {'platform-old-future-1'},
+            {'platform-plan-1:20640:435'},
           ],
         );
 
@@ -7000,7 +7184,7 @@ void main() {
               .where((occurrence) => occurrence.id == 'plan-1:20640:435')
               .single
               .platformAlarmId,
-          'platform-old-future-1',
+          'platform-plan-1:20640:435',
         );
         expect(
           store.storedOccurrences

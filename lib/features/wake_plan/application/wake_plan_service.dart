@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:math';
 
 import '../../../core/platform/native_alarm_gateway.dart';
 import '../../../core/time/time.dart';
@@ -724,10 +725,11 @@ class WakePlanService {
             inventory: inventoryPreparation.inventory,
           );
         } else {
-          final recoveryOccurrenceIds = persistedOccurrences
-              .where((occurrence) => _isEligibleRecoveryMarker(occurrence, now))
-              .map((occurrence) => occurrence.id)
-              .toSet();
+          final recoveryOccurrenceIds = await _oneTimeRecoveryOccurrenceIds(
+            plan: plan,
+            now: now,
+            persistedOccurrences: persistedOccurrences,
+          );
           if (recoveryOccurrenceIds.isEmpty) {
             if (inventoryPreparation.recoveryPlanIds.contains(plan.id)) {
               results.add(
@@ -1704,7 +1706,11 @@ class WakePlanService {
           exception.isMoved &&
           until != null &&
           exception.movedToDay!.compareTo(until) >= 0;
-      if (!repeatRule.includes(exception.originalDay) || movedPastTruncation) {
+      // Skips and moves only exist within a repeating series. Kept on a
+      // one-time plan they would silently silence or relocate its only alarm.
+      if (repeatRule.type == RepeatType.oneTime ||
+          !repeatRule.includes(exception.originalDay) ||
+          movedPastTruncation) {
         await _store.deleteOccurrenceException(
           wakePlanId: wakePlanId,
           originalDay: exception.originalDay,
@@ -2284,7 +2290,7 @@ class WakePlanService {
     List<AlarmOccurrence>? existingOccurrences,
     List<AlarmOccurrence> retiredOccurrences = const [],
   }) async {
-    final occurrenceBundle = _rebindRetiredReservationSlots(
+    final occurrenceBundle = _advanceRetiredGenerations(
       bundle: await _buildOccurrenceBundle(plan: plan, now: now),
       retiredOccurrences: retiredOccurrences,
       existingOccurrences: existingOccurrences ?? const [],
@@ -2540,6 +2546,11 @@ class WakePlanService {
             status: AlarmOccurrenceStatus.scheduled,
             platformAlarmId: null,
             failureReason: null,
+            // The native side rejects a retired generation.
+            reservationGeneration:
+                existing.status == AlarmOccurrenceStatus.cancelled
+                ? existing.reservationGeneration + 1
+                : existing.reservationGeneration,
             updatedAt: now,
           );
         })
@@ -2677,6 +2688,45 @@ class WakePlanService {
         occurrence.status == AlarmOccurrenceStatus.userEnablePending ||
         (occurrence.status == AlarmOccurrenceStatus.scheduled &&
             !occurrence.hasNativeReservation);
+  }
+
+  /// Future occurrences of a one-time plan that reconciliation still has to
+  /// register: interrupted mutations, and rows that are cancelled or failed
+  /// although the plan still wants them. Occurrences without a row are
+  /// registered too when the plan has a cancelled or failed row, which is what
+  /// an unfinished registration or replacement leaves, or when there is no row
+  /// on the plan's date at all (none saved yet, or the date has just changed).
+  Future<Set<String>> _oneTimeRecoveryOccurrenceIds({
+    required WakePlan plan,
+    required DateTime now,
+    required List<AlarmOccurrence> persistedOccurrences,
+  }) async {
+    final persistedById = {
+      for (final occurrence in persistedOccurrences) occurrence.id: occurrence,
+    };
+    bool isUnregistered(AlarmOccurrenceStatus? status) =>
+        status == AlarmOccurrenceStatus.cancelled ||
+        status == AlarmOccurrenceStatus.failed;
+    final date = plan.repeatRule.oneTimeDate!;
+    final includesMissing =
+        persistedOccurrences.any((row) => isUnregistered(row.status)) ||
+        !persistedOccurrences.any(
+          (row) =>
+              row.scheduledAt.day == date ||
+              row.scheduledAt.day == date.addDays(-1),
+        );
+    final desiredIds = await _canonicalFutureOccurrenceIds(
+      plan: plan,
+      now: now,
+    );
+    return {
+      for (final occurrence in persistedOccurrences)
+        if (_isEligibleRecoveryMarker(occurrence, now)) occurrence.id,
+      for (final id in desiredIds)
+        if (isUnregistered(persistedById[id]?.status) ||
+            (includesMissing && persistedById[id] == null))
+          id,
+    };
   }
 
   Future<Set<String>> _canonicalFutureOccurrenceIds({
@@ -2994,8 +3044,7 @@ class WakePlanService {
   bool _requiresFutureOccurrence(WakePlan plan) {
     return plan.isEnabled &&
         !plan.isDeleted &&
-        plan.status != WakePlanStatus.finished &&
-        plan.repeatRule.type == RepeatType.weekly;
+        plan.status != WakePlanStatus.finished;
   }
 
   WakePlanSchedulingResult _emptyScheduleFailureResult({
@@ -3022,11 +3071,20 @@ class WakePlanService {
     required DateTime now,
   }) async {
     final exceptions = await _store.fetchExceptionsForPlan(plan.id);
-    final startDay = CalendarDay.fromDateTime(now);
+    final today = CalendarDay.fromDateTime(now);
+    var startDay = today;
+    var endExclusive = today.addDays(_rollingScheduleDays);
+    // The rolling horizon only works for plans that are replenished later. A
+    // one-time plan has to be registered however far away its date is.
+    final oneTimeDate = plan.repeatRule.oneTimeDate;
+    if (oneTimeDate != null && oneTimeDate.compareTo(endExclusive) >= 0) {
+      startDay = oneTimeDate;
+      endExclusive = oneTimeDate.addDays(1);
+    }
     final occurrencePlan = _occurrencePlanner.plan(
       wakePlan: plan,
       startDay: startDay,
-      endExclusive: startDay.addDays(_rollingScheduleDays),
+      endExclusive: endExclusive,
       // Native alarms must always be strictly future. Advancing the planner's
       // boundary by the smallest DateTime unit also lets its weekly fallback
       // search run when the only occurrence in the current horizon is due now.
@@ -3103,114 +3161,47 @@ class WakePlanService {
     );
   }
 
-  WakePlanOccurrenceBundle _rebindRetiredReservationSlots({
+  /// An occurrence keeps its own reservation for life. Registering it again
+  /// after that reservation was cancelled needs a newer generation, because
+  /// the native side rejects a retired one.
+  WakePlanOccurrenceBundle _advanceRetiredGenerations({
     required WakePlanOccurrenceBundle bundle,
     required List<AlarmOccurrence> retiredOccurrences,
     required List<AlarmOccurrence> existingOccurrences,
   }) {
-    if (bundle.occurrences.isEmpty ||
-        (retiredOccurrences.isEmpty && existingOccurrences.isEmpty)) {
-      return bundle;
-    }
-    final retired =
-        retiredOccurrences
-            .where((occurrence) => occurrence.platformAlarmId == null)
-            .toList(growable: false)
-          ..sort((left, right) {
-            final time = left.scheduledAt.toDateTime().compareTo(
-              right.scheduledAt.toDateTime(),
-            );
-            return time != 0 ? time : left.id.compareTo(right.id);
-          });
-    final desiredIds = bundle.occurrences
-        .map((occurrence) => occurrence.id)
-        .toSet();
     final retiredById = {
-      for (final occurrence in retired)
-        if (desiredIds.contains(occurrence.id)) occurrence.id: occurrence,
+      for (final occurrence in retiredOccurrences)
+        if (occurrence.platformAlarmId == null) occurrence.id: occurrence,
     };
     final existingById = {
       for (final occurrence in existingOccurrences) occurrence.id: occurrence,
     };
-    final highestGenerationByReservation = <String, int>{};
-    for (final occurrence in [...existingOccurrences, ...retired]) {
-      final current = highestGenerationByReservation[occurrence.reservationId];
-      if (current == null || current < occurrence.reservationGeneration) {
-        highestGenerationByReservation[occurrence.reservationId] =
-            occurrence.reservationGeneration;
-      }
-    }
-    final exactRetiredReservationIds = retiredById.values
-        .map((occurrence) => occurrence.reservationId)
-        .toSet();
-    final retiredIds = retired.map((occurrence) => occurrence.id).toSet();
-    final retainedReservationIds = existingOccurrences
-        .where(
-          (occurrence) =>
-              desiredIds.contains(occurrence.id) &&
-              !retiredIds.contains(occurrence.id),
-        )
-        .map((occurrence) => occurrence.reservationId)
-        .toSet();
-    final fallbackRetired = retired
-        .where(
-          (occurrence) =>
-              !exactRetiredReservationIds.contains(occurrence.reservationId) &&
-              !retainedReservationIds.contains(occurrence.reservationId),
-        )
-        .iterator;
-    final requestByOccurrenceId = {
-      for (final request in bundle.requests) request.occurrenceId: request,
-    };
-    final reboundOccurrences = <AlarmOccurrence>[];
-    final reboundRequests = <NativeAlarmScheduleRequest>[];
+    final occurrences = <AlarmOccurrence>[];
+    final requests = <NativeAlarmScheduleRequest>[];
     for (var index = 0; index < bundle.occurrences.length; index += 1) {
-      final desired = bundle.occurrences[index];
-      final exactRetired = retiredById[desired.id];
-      final existing = existingById[desired.id];
-      AlarmOccurrence rebound;
-      if (exactRetired != null &&
-          exactRetired.wakePlanId == desired.wakePlanId) {
-        rebound = desired.copyWith(
-          reservationId: exactRetired.reservationId,
-          reservationGeneration:
-              highestGenerationByReservation[exactRetired.reservationId]! + 1,
+      var occurrence = bundle.occurrences[index];
+      final request = bundle.requests[index];
+      final retired = retiredById[occurrence.id];
+      final prior = existingById[occurrence.id] ?? retired;
+      if (prior != null) {
+        final isRetired =
+            retired != null || prior.status == AlarmOccurrenceStatus.cancelled;
+        final generation = max(
+          prior.reservationGeneration,
+          retired?.reservationGeneration ?? 0,
         );
-      } else if (existing != null &&
-          existing.wakePlanId == desired.wakePlanId) {
-        final highestGeneration =
-            highestGenerationByReservation[existing.reservationId]!;
-        rebound = desired.copyWith(
-          reservationId: existing.reservationId,
-          reservationGeneration:
-              highestGeneration > existing.reservationGeneration
-              ? highestGeneration + 1
-              : existing.reservationGeneration,
+        occurrence = occurrence.copyWith(
+          reservationId: prior.reservationId,
+          reservationGeneration: isRetired ? generation + 1 : generation,
         );
-      } else {
-        AlarmOccurrence? prior;
-        while (fallbackRetired.moveNext()) {
-          if (fallbackRetired.current.wakePlanId == desired.wakePlanId) {
-            prior = fallbackRetired.current;
-            break;
-          }
-        }
-        rebound = prior == null
-            ? desired
-            : desired.copyWith(
-                reservationId: prior.reservationId,
-                reservationGeneration:
-                    highestGenerationByReservation[prior.reservationId]! + 1,
-              );
       }
-      final request = requestByOccurrenceId[desired.id]!;
-      reboundOccurrences.add(rebound);
-      reboundRequests.add(
+      occurrences.add(occurrence);
+      requests.add(
         NativeAlarmScheduleRequest(
-          occurrenceId: rebound.id,
-          reservationId: rebound.reservationId,
-          reservationGeneration: rebound.reservationGeneration,
-          wakePlanId: rebound.wakePlanId,
+          occurrenceId: occurrence.id,
+          reservationId: occurrence.reservationId,
+          reservationGeneration: occurrence.reservationGeneration,
+          wakePlanId: occurrence.wakePlanId,
           scheduledAt: request.scheduledAt,
           targetAt: request.targetAt,
           indexInPlan: request.indexInPlan,
@@ -3221,8 +3212,8 @@ class WakePlanService {
       );
     }
     return WakePlanOccurrenceBundle(
-      occurrences: reboundOccurrences,
-      requests: reboundRequests,
+      occurrences: occurrences,
+      requests: requests,
       hasActiveExceptions: bundle.hasActiveExceptions,
     );
   }
