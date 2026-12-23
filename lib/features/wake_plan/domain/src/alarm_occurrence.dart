@@ -100,11 +100,6 @@ class AlarmOccurrence {
 
   bool get isUserDisabled => status == AlarmOccurrenceStatus.userDisabled;
 
-  /// The OS has never seen this generation (the alarm limit turned it away, or
-  /// the row is new), so the next registration must send it again instead of
-  /// raising it. Kept while the alarm is switched off.
-  bool get hasUnusedGeneration => failureReason == alarmLimitFailureReason;
-
   /// [timeZoneId] is the owning plan's zone.
   bool isUserToggleEligibleAt(DateTime now, {String? timeZoneId}) {
     if (!instantInZone(scheduledAt, timeZoneId).isAfter(now)) {
@@ -199,10 +194,7 @@ void _validateFailureReason({
       'is required when status is failed',
     );
   }
-  if (status != AlarmOccurrenceStatus.failed &&
-      failureReason != null &&
-      !(status == AlarmOccurrenceStatus.userDisabled &&
-          failureReason == alarmLimitFailureReason)) {
+  if (status != AlarmOccurrenceStatus.failed && failureReason != null) {
     throw ArgumentError.value(
       failureReason,
       'failureReason',

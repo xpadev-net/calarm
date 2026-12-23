@@ -377,6 +377,7 @@ class WakePlanService {
       // Nothing to cancel, so turning it off is only a matter of saving it.
       final disabled = occurrence.copyWith(
         status: AlarmOccurrenceStatus.userDisabled,
+        failureReason: null,
         updatedAt: now,
       );
       final error = await _trySaveAlarmOccurrences([disabled]);
@@ -479,9 +480,7 @@ class WakePlanService {
       status: AlarmOccurrenceStatus.scheduled,
       platformAlarmId: null,
       failureReason: null,
-      reservationGeneration:
-          occurrence.reservationGeneration +
-          (occurrence.hasUnusedGeneration ? 0 : 1),
+      reservationGeneration: occurrence.reservationGeneration + 1,
       updatedAt: now,
     );
     final requests = await _buildRestorationRequests(
@@ -654,8 +653,6 @@ class WakePlanService {
       final rollbackPersistenceError = await _trySaveAlarmOccurrences([
         occurrence.copyWith(
           reservationGeneration: pending.reservationGeneration,
-          failureReason: null,
-          status: AlarmOccurrenceStatus.userDisabled,
           updatedAt: now,
         ),
       ]);
@@ -2005,14 +2002,21 @@ class WakePlanService {
       // An alarm that already rang, for one, still holds its reservation.
       final standsForAnother =
           row.status != AlarmOccurrenceStatus.cancelled &&
-          // Holds nothing, and cancelling it would raise an unused generation.
-          !_isLeftOutByLimit(row) &&
           !reread.isBefore(now) &&
           !reread.isAtSameMomentAs(instant);
       if (!turnedOff && !standsForAnother) {
         continue;
       }
-      written[row.id] = _vacatedRow(row, now);
+      // There is no deleting a row. A cancelled one is neither reused nor
+      // suppresses, and registering its id again raises the generation.
+      written[row.id] = row.copyWith(
+        status: AlarmOccurrenceStatus.cancelled,
+        platformAlarmId: null,
+        firedAt: null,
+        dismissedAt: null,
+        failureReason: null,
+        updatedAt: now,
+      );
     }
     for (final instant in upcoming) {
       final scheduledAt = to.wallClockAt(instant);
@@ -2024,11 +2028,6 @@ class WakePlanService {
               wakePlanId: to.id,
               scheduledAt: scheduledAt,
               status: AlarmOccurrenceStatus.userDisabled,
-              // iOS has never seen this id, so turning it on starts at the
-              // first generation.
-              failureReason: _coverageNoticeLead == null
-                  ? null
-                  : alarmLimitFailureReason,
               createdAt: now,
               updatedAt: now,
             )
@@ -2037,7 +2036,7 @@ class WakePlanService {
               platformAlarmId: null,
               firedAt: null,
               dismissedAt: null,
-              failureReason: row.hasUnusedGeneration ? row.failureReason : null,
+              failureReason: null,
               updatedAt: now,
             );
     }
@@ -2053,53 +2052,22 @@ class WakePlanService {
     DateTime now,
   ) async {
     final current = await _store.fetchOccurrencesForPlan(wakePlanId);
-    AlarmOccurrence restored(AlarmOccurrence row) {
-      final previous = rowsBeforeMove[row.id];
-      if (previous == null) {
-        return _vacatedRow(row, now);
-      }
-      // Registered since the move, so the generation is no longer unused. A
-      // registration that failed leaves iOS without it.
-      final wasRegistered =
-          row.status == AlarmOccurrenceStatus.cancelled ||
-          row.platformAlarmId != null;
-      if (previous.hasUnusedGeneration && wasRegistered) {
-        return previous.copyWith(
-          status: previous.isUserDisabled
-              ? AlarmOccurrenceStatus.userDisabled
-              : AlarmOccurrenceStatus.cancelled,
-          failureReason: null,
-        );
-      }
-      return previous;
-    }
-
     await _store.saveAlarmOccurrences([
       for (final row in current)
         if (rowsBeforeMove.containsKey(row.id))
-          restored(row).copyWith(
-            // Generations only move forward.
-            reservationId: row.reservationId,
-            reservationGeneration: row.reservationGeneration,
-            updatedAt: now,
-          ),
+          (rowsBeforeMove[row.id] ??
+                  row.copyWith(
+                    status: AlarmOccurrenceStatus.cancelled,
+                    platformAlarmId: null,
+                    failureReason: null,
+                  ))
+              .copyWith(
+                // Generations only move forward.
+                reservationId: row.reservationId,
+                reservationGeneration: row.reservationGeneration,
+                updatedAt: now,
+              ),
     ]);
-  }
-
-  /// There is no deleting a row. A cancelled one is neither reused nor
-  /// suppresses, and registering its id again raises the generation. A row whose
-  /// generation is unused stays failed instead, so that it is not raised.
-  AlarmOccurrence _vacatedRow(AlarmOccurrence row, DateTime now) {
-    return row.copyWith(
-      status: row.hasUnusedGeneration
-          ? AlarmOccurrenceStatus.failed
-          : AlarmOccurrenceStatus.cancelled,
-      platformAlarmId: null,
-      firedAt: null,
-      dismissedAt: null,
-      failureReason: row.hasUnusedGeneration ? row.failureReason : null,
-      updatedAt: now,
-    );
   }
 
   Future<void> _replaceExceptions({

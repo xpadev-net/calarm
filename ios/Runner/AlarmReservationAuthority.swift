@@ -143,10 +143,6 @@ extension AlarmKitBridge {
       {
         throw ReservationAuthorityError.invalidRequest
       }
-    } else if request.reservationGeneration != 0 {
-      // A non-zero first sighting has no durable predecessor proving that it
-      // belongs to this reservation. Fail closed rather than invent history.
-      throw ReservationAuthorityError.invalidRequest
     }
 
     authorities[request.reservationId] = ReservationAuthorityRecord(

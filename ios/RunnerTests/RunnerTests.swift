@@ -2934,6 +2934,27 @@ class RunnerTests: XCTestCase {
 
   @available(iOS 26.0, *)
   @MainActor
+  func testReservationFirstSightingAtNonZeroGenerationIsAccepted() async {
+    let fake = FakeAlarmKitNativeClient()
+    let bridge = AlarmKitBridge(nativeClient: fake)
+    clearMirror()
+    defer { clearMirror() }
+
+    let request = makeScheduleRequest(
+      "reservation-first-sighting",
+      reservationGeneration: 3
+    )
+    let result = await bridge.scheduleAlarm(request)
+    XCTAssertEqual(result.status, "success")
+    XCTAssertEqual(fake.scheduleAttempts, 1)
+
+    let older = await bridge.scheduleAlarm(makeScheduleRequest(request.reservationId))
+    XCTAssertEqual(older.failureReason, "invalidRequest", "it is durable authority now")
+    XCTAssertEqual(fake.scheduleAttempts, 1)
+  }
+
+  @available(iOS 26.0, *)
+  @MainActor
   func testReservationRetirementSurvivesCancelAndAllowsOnlyHigherSamePlanGeneration() async {
     let fake = FakeAlarmKitNativeClient()
     let bridge = AlarmKitBridge(nativeClient: fake)

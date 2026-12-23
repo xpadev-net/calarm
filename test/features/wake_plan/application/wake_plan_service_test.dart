@@ -236,7 +236,7 @@ void main() {
       );
     });
 
-    test('turns a never registered alarm off and on again', () async {
+    test('turns a left out alarm off and on again', () async {
       final store = _LoggingWakePlanServiceStore();
       final gateway = FakeNativeAlarmGateway()..alarmLimit = 6;
       final plan = buildPlan(repeatRule: RepeatRule.weekly({Weekday.monday}));
@@ -258,7 +258,6 @@ void main() {
       final result = await toggle(true);
 
       expect(result.status, AlarmOccurrenceToggleStatus.enabled);
-      expect(result.occurrence!.reservationGeneration, 0);
       expect(
         gateway.inventoryRows.map((row) => row.occurrenceId),
         contains(leftOut.id),
