@@ -11,17 +11,7 @@ object AlarmRestore {
     }
 
     fun restore(storageContext: Context, serviceContext: Context) {
-        val appContext = serviceContext.applicationContext
-        val alarmManager = appContext.getSystemService(AlarmManager::class.java)
-        restoreInternal(storageContext, appContext) { request ->
-            alarmManager.setAlarmClock(
-                AlarmManager.AlarmClockInfo(
-                    request.scheduledAtMillis,
-                    AlarmIntents.showIntent(appContext, request.platformAlarmId),
-                ),
-                AlarmIntents.receiver(appContext, request.platformAlarmId),
-            )
-        }
+        restoreInternal(storageContext, serviceContext.applicationContext, null)
     }
 
     internal fun restoreForTest(
@@ -35,7 +25,7 @@ object AlarmRestore {
     private fun restoreInternal(
         storageContext: Context,
         appContext: Context,
-        schedule: (AlarmRequest) -> Unit,
+        schedule: ((AlarmRequest) -> Unit)?,
     ) {
         AndroidAlarmMutationTransaction.run restore@ {
             val alarmManager = appContext.getSystemService(AlarmManager::class.java)
@@ -104,21 +94,7 @@ object AlarmRestore {
                 )
                 return@restore
             }
-            requests.asSequence()
-                .filter { it.state != AlarmState.RINGING && it.scheduledAtMillis > now }
-                .forEach { request ->
-                    try {
-                        schedule(request)
-                    } catch (error: RuntimeException) {
-                        Log.w(
-                            TAG,
-                            "Failed to re-arm a future native alarm during restore; keeping " +
-                                "the row for a later boot or permission-state retry: " +
-                                request.platformAlarmId,
-                            error,
-                        )
-                    }
-                }
+            syncArmedAlarms(storageContext, appContext, rearm = true, arm = schedule)
         }
     }
 

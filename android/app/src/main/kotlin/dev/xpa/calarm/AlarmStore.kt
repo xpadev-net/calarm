@@ -24,12 +24,13 @@ class AlarmStore(context: Context) {
             .commit()
     }
 
-    fun remove(platformAlarmId: String): Boolean {
+    fun remove(platformAlarmId: String): Boolean = AndroidAlarmMutationTransaction.run {
         val request = get(platformAlarmId)
         if (request != null && !ReservationAuthorityStore(storageContext).recordRetired(listOf(request))) {
-            return false
+            false
+        } else {
+            removeRaw(platformAlarmId)
         }
-        return removeRaw(platformAlarmId)
     }
 
     /**
@@ -37,8 +38,10 @@ class AlarmStore(context: Context) {
      * retired: a stopped alarm left in place would keep ringing.
      */
     fun removeStopped(platformAlarmId: String) {
-        if (!remove(platformAlarmId) && !removeRaw(platformAlarmId)) {
-            Log.e(TAG, "Failed to remove a stopped native alarm: $platformAlarmId")
+        AndroidAlarmMutationTransaction.run {
+            if (!remove(platformAlarmId) && !removeRaw(platformAlarmId)) {
+                Log.e(TAG, "Failed to remove a stopped native alarm: $platformAlarmId")
+            }
         }
     }
 
@@ -291,7 +294,10 @@ class AlarmStore(context: Context) {
      * The rows that are ringing now. Unlike [all], a bad row elsewhere or a
      * conflicting reservation authority does not hide them: they must still sound.
      */
-    fun ringing(): List<AlarmRequest> {
+    fun ringing(): List<AlarmRequest> = rows().filter { it.state == AlarmState.RINGING }
+
+    /** Every readable row, without the cleanup and authority check of [all]. */
+    fun rows(): List<AlarmRequest> {
         return preferences.all.mapNotNull { (key, value) ->
             val request = try {
                 (value as? String)?.let { AlarmRequest.fromJson(JSONObject(it)) }
@@ -299,9 +305,7 @@ class AlarmStore(context: Context) {
                 null
             }
             request?.takeIf {
-                it.state == AlarmState.RINGING &&
-                    it.platformAlarmId == key &&
-                    it.hasCanonicalPlatformAlarmId()
+                it.platformAlarmId == key && it.hasCanonicalPlatformAlarmId()
             }
         }
     }

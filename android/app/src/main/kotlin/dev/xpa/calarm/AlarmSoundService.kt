@@ -20,27 +20,31 @@ class AlarmSoundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val store = AlarmStore(this)
-        startPending = false
-        val ringing = currentlyRinging(this)
-        val current = ringing.maxByOrNull { it.scheduledAtMillis }
-        // A service started for the foreground has to enter it even when there
-        // is nothing left to ring.
-        val inForeground = try {
-            enterForeground(store, current)
-            true
-        } catch (error: RuntimeException) {
-            Log.e(TAG, "Failed to run the alarm sound service in the foreground.", error)
-            false
+    // Under the lock, so that a cancel either comes before the ringing rows are
+    // read, or stops the service once it is in the foreground.
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        AndroidAlarmMutationTransaction.run {
+            val store = AlarmStore(this)
+            val ringing = currentlyRinging(this)
+            val current = ringing.maxByOrNull { it.scheduledAtMillis }
+            // A service started for the foreground has to enter it even when there
+            // is nothing left to ring.
+            val inForeground = try {
+                enterForeground(store, current)
+                true
+            } catch (error: RuntimeException) {
+                Log.e(TAG, "Failed to run the alarm sound service in the foreground.", error)
+                false
+            }
+            // Cleared only now, so that a cancel cannot stop the service before this.
+            startPending = false
+            if (current == null || !inForeground) {
+                stopSelf()
+                return@run START_NOT_STICKY
+            }
+            player.play(vibrate = ringing.any { it.vibrationEnabled })
+            START_STICKY
         }
-        if (current == null || !inForeground) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        player.play(vibrate = ringing.any { it.vibrationEnabled })
-        return START_STICKY
-    }
 
     override fun onDestroy() {
         player.stop()
@@ -101,17 +105,17 @@ class AlarmSoundService : Service() {
          * Starts, updates or stops the service to match the stored ringing
          * alarms. Returns false if Android refused to start it.
          */
-        fun refresh(context: Context): Boolean {
+        fun refresh(context: Context): Boolean = AndroidAlarmMutationTransaction.run {
             val appContext = context.applicationContext
             val intent = Intent(appContext, AlarmSoundService::class.java)
-            return try {
+            try {
                 if (currentlyRinging(context).isEmpty()) {
                     // Stopping a service before it has entered the foreground
                     // crashes the app. A pending one stops itself instead.
                     if (!startPending) appContext.stopService(intent)
                 } else if (!mayRunInForeground(appContext)) {
                     // Android 14 throws from startForeground in this case.
-                    return false
+                    return@run false
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     appContext.startForegroundService(intent)
                     startPending = true

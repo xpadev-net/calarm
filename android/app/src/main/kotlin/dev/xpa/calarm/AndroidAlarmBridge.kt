@@ -10,10 +10,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import org.json.JSONException
 
 internal object AndroidAlarmMutationTransaction {
@@ -21,6 +26,8 @@ internal object AndroidAlarmMutationTransaction {
 
     fun <T> run(block: () -> T): T = synchronized(lock) { block() }
 }
+
+private const val WINDOW_SYNC_INTERVAL = 50
 
 class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCallHandler {
     private val activity = context as? Activity
@@ -59,12 +66,37 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
         beforeAlarmManagerMutation = hook
     }
 
-    fun register(binaryMessenger: BinaryMessenger) {
+    /** Returns the thread restoring the alarms. */
+    fun register(binaryMessenger: BinaryMessenger): Thread {
         ensureAlarmNotificationChannel()
         // Android drops a package's alarms when it is force-stopped, while the
         // mirror still lists them, so nothing else would register them again.
-        AlarmRestore.restore(appContext)
-        MethodChannel(binaryMessenger, CHANNEL_NAME).setMethodCallHandler(this)
+        val restored = CountDownLatch(1)
+        val restore = thread(name = "calarm-alarm-restore") {
+            try {
+                AlarmRestore.restore(appContext)
+            } finally {
+                restored.countDown()
+            }
+        }
+        // Registering weeks of alarms reads and writes the mirror once per alarm,
+        // which would freeze the UI on the main thread.
+        val channel = MethodChannel(
+            binaryMessenger,
+            CHANNEL_NAME,
+            StandardMethodCodec.INSTANCE,
+            binaryMessenger.makeBackgroundTaskQueue(),
+        )
+        channel.setMethodCallHandler { call, result ->
+            restored.await()
+            if (call.method == "requestPermissionIfNeeded") {
+                // Its state and the Activity belong to the main thread.
+                Handler(Looper.getMainLooper()).post { onMethodCall(call, result) }
+            } else {
+                onMethodCall(call, result)
+            }
+        }
+        return restore
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -90,6 +122,10 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
             "fetchAlarmEvents" -> fetchAlarmEvents(result)
             "acknowledgeAlarmEvents" -> acknowledgeAlarmEvents(arguments, result)
             "scheduleTestAlarm" -> result.success(scheduleTestAlarm(arguments))
+            "setCoverageNotice" -> {
+                CoverageNotice.set(appContext, (arguments["notifyAtMillis"] as? Number)?.toLong())
+                result.success(mutableResponse())
+            }
             else -> result.notImplemented()
         }
     }
@@ -222,7 +258,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
 
     private fun scheduleOccurrences(arguments: Map<*, *>): Map<String, Any?> {
         val rows = arguments["occurrences"] as? List<*> ?: emptyList<Any?>()
-        val results = rows.map { row ->
+        val results = rows.mapIndexed { index, row ->
             val map = row as? Map<*, *>
             val request = AlarmRequest.fromScheduleMap(map)
             if (request == null) {
@@ -247,9 +283,12 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                     invalidReservationGeneration,
                 )
             } else {
-                schedule(request)
+                // Syncing reads every alarm, so a batch does it only now and then, often
+                // enough that what it registers stays below the system limit.
+                schedule(request, sync = (index + 1) % WINDOW_SYNC_INTERVAL == 0)
             }
         }
+        syncArmedAlarms(appContext, appContext)
         return mutableResponse("occurrences" to results)
     }
 
@@ -288,8 +327,10 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
         }
     }
 
-    private fun schedule(request: AlarmRequest): Map<String, Any?> =
-        AndroidAlarmMutationTransaction.run { scheduleLocked(request) }
+    private fun schedule(request: AlarmRequest, sync: Boolean = true): Map<String, Any?> =
+        AndroidAlarmMutationTransaction.run {
+            scheduleLocked(request).also { if (sync) syncArmedAlarms(appContext, appContext) }
+        }
 
     private fun scheduleLocked(request: AlarmRequest): Map<String, Any?> {
         val replacementRecovery = AndroidAlarmReplacementRecovery.reconcile(
@@ -969,10 +1010,8 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
         }
     }
 
-    private fun cancel(arguments: Map<*, *>): Map<String, Any?> =
-        AndroidAlarmMutationTransaction.run { cancelLocked(arguments) }
-
-    private fun cancelLocked(arguments: Map<*, *>): Map<String, Any?> {
+    // Locked per alarm, so that one firing during a large batch is not held up.
+    private fun cancel(arguments: Map<*, *>): Map<String, Any?> {
         val rows = arguments["alarms"] as? List<*> ?: emptyList<Any?>()
         val results = rows.map { row ->
             val map = row as? Map<*, *>
@@ -992,8 +1031,11 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                 else -> -1L
             }
             val platformAlarmId = map?.get("platformAlarmId") as? String ?: ""
-            cancelOne(occurrenceId, reservationId, reservationGeneration, platformAlarmId)
+            AndroidAlarmMutationTransaction.run {
+                cancelOne(occurrenceId, reservationId, reservationGeneration, platformAlarmId)
+            }
         }
+        syncArmedAlarms(appContext, appContext)
         return mutableResponse("alarms" to results)
     }
 
@@ -1333,6 +1375,8 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                 failureMessage = authorityFailure,
             )
         }
+        syncArmedAlarms(appContext, appContext)
+        val beyondWindow = alarmIdsBeyondWindow(store)
         InventoryResponse(
             response = mutableResponse(
                 "reservations" to snapshot.requests.map { request ->
@@ -1342,7 +1386,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                         "occurrenceId" to request.occurrenceId,
                         "wakePlanId" to request.wakePlanId,
                         "platformAlarmId" to request.platformAlarmId,
-                        "status" to snapshot.status(appContext, request),
+                        "status" to snapshot.status(appContext, request, beyondWindow),
                     )
                 },
             ),

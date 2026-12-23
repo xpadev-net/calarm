@@ -62,9 +62,17 @@ class AndroidRecoveryTest {
                 channel: String,
                 handler: BinaryMessenger.BinaryMessageHandler?,
             ) = Unit
+            override fun setMessageHandler(
+                channel: String,
+                handler: BinaryMessenger.BinaryMessageHandler?,
+                taskQueue: BinaryMessenger.TaskQueue?,
+            ) = Unit
+            override fun makeBackgroundTaskQueue(
+                options: BinaryMessenger.TaskQueueOptions,
+            ): BinaryMessenger.TaskQueue = object : BinaryMessenger.TaskQueue {}
         }
 
-        AndroidAlarmBridge(context).register(messenger)
+        AndroidAlarmBridge(context).register(messenger).join()
 
         assertEquals(listOf(request.platformAlarmId), scheduledAlarmIds())
     }
