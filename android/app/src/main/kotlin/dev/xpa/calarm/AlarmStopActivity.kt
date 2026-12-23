@@ -357,7 +357,7 @@ class AlarmStopActivity : Activity() {
         val alarmId = platformAlarmId ?: return
         AlarmStore(this).removeStopped(alarmId)
         AlarmSoundService.refresh(this)
-        getSystemService(NotificationManager::class.java).cancel(alarmId.hashCode())
+        getSystemService(NotificationManager::class.java).cancel(AlarmNotifications.id(alarmId))
     }
 
     private fun dismissCurrentAlarm() {
@@ -374,7 +374,7 @@ class AlarmStopActivity : Activity() {
         }
         others.forEach { alarmId ->
             store.removeStopped(alarmId)
-            getSystemService(NotificationManager::class.java).cancel(alarmId.hashCode())
+            getSystemService(NotificationManager::class.java).cancel(AlarmNotifications.id(alarmId))
         }
         cleanupAlarm()
     }

@@ -189,7 +189,7 @@ class AlarmReceiver : BroadcastReceiver() {
     ) {
         val notificationManager = context.getSystemService(NotificationManager::class.java)
         val notification = AlarmNotifications.build(context, platformAlarmId, request, nextAlarm)
-        notificationManager.notify(platformAlarmId.hashCode(), notification)
+        notificationManager.notify(AlarmNotifications.id(platformAlarmId), notification)
     }
 
     private fun openAlarmScreen(context: Context, platformAlarmId: String) {

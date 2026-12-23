@@ -8,6 +8,9 @@ import java.text.DateFormat
 import java.util.Date
 
 internal object AlarmNotifications {
+    /** startForeground rejects 0, which a hash code can be. */
+    fun id(platformAlarmId: String): Int = platformAlarmId.hashCode().takeIf { it != 0 } ?: 1
+
     fun build(
         context: Context,
         platformAlarmId: String,

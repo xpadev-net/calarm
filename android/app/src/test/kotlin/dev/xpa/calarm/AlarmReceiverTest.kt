@@ -949,6 +949,14 @@ class AlarmReceiverTest {
         assertNull(Shadows.shadowOf(application).nextStartedService)
     }
 
+    @Test
+    fun `a notification id is never zero`() {
+        val zeroHash = "android:reservation:076N6@B"
+        assertEquals(0, zeroHash.hashCode())
+
+        assertEquals(1, AlarmNotifications.id(zeroHash))
+    }
+
     private fun runSoundService(): AlarmSoundService {
         return Robolectric.buildService(AlarmSoundService::class.java)
             .create()

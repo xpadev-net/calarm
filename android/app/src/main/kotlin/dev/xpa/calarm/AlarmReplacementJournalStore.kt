@@ -354,7 +354,7 @@ internal object AndroidAlarmReplacementRecovery {
         }
         AlarmSoundService.refresh(appContext)
         appContext.getSystemService(NotificationManager::class.java)
-            .cancel(request.platformAlarmId.hashCode())
+            .cancel(AlarmNotifications.id(request.platformAlarmId))
         if (!cleanupStore.clear()) {
             return AlarmReplacementRecoveryResult(
                 isSuccess = false,
@@ -478,7 +478,7 @@ internal object AndroidAlarmReplacementRecovery {
             }
             AlarmSoundService.refresh(appContext)
             appContext.getSystemService(NotificationManager::class.java)
-                .cancel(request.platformAlarmId.hashCode())
+                .cancel(AlarmNotifications.id(request.platformAlarmId))
         }
         return AlarmReplacementRecoveryResult(isSuccess = true)
     }
