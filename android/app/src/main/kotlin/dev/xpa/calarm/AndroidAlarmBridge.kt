@@ -12,7 +12,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -324,7 +323,9 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
     }
 
     private fun schedule(request: AlarmRequest): Map<String, Any?> =
-        AndroidAlarmMutationTransaction.run { scheduleLocked(request) }
+        AndroidAlarmMutationTransaction.run {
+            scheduleLocked(request).also { syncArmedAlarms(appContext, appContext) }
+        }
 
     private fun scheduleLocked(request: AlarmRequest): Map<String, Any?> {
         val replacementRecovery = AndroidAlarmReplacementRecovery.reconcile(
@@ -687,10 +688,12 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
         platformAlarmId: String,
         arm: () -> Unit = {
             beforeAlarmManagerMutation()
-            armAlarmClock(
-                appContext,
-                alarmManager,
-                request.copy(platformAlarmIdOverride = platformAlarmId),
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(
+                    request.scheduledAtMillis,
+                    AlarmIntents.showIntent(appContext, platformAlarmId),
+                ),
+                AlarmIntents.receiver(appContext, platformAlarmId),
             )
         },
         persist: () -> Boolean = {
@@ -707,9 +710,6 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
             platformAlarmIdOverride = platformAlarmId,
             state = AlarmState.SCHEDULED,
         )
-        // Stored but not armed until the new alarm is saved; it returns otherwise.
-        var displaced: AlarmRequest? = null
-        var committed = false
         return try {
             if (!activationCleanupStore.save(persisted)) {
                 return scheduleFailure(
@@ -721,19 +721,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                     request.reservationGeneration,
                 )
             }
-            if (!armKeepingNearest(persisted, arm) { displaced = it }) {
-                // Nothing was registered, so the generation is not retired and the
-                // app may try it again once there is room.
-                val cleared = activationCleanupStore.clear()
-                return scheduleFailure(
-                    request.occurrenceId,
-                    request.wakePlanId,
-                    if (cleared) "alarmLimit" else "nativeError",
-                    "Android pending alarm limit was reached.",
-                    request.reservationId,
-                    request.reservationGeneration,
-                )
-            }
+            arm()
             if (!persist()) {
                 val cleanupCompleted = cleanupStagedActivation(
                     persisted,
@@ -771,12 +759,6 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                     request.reservationId,
                     request.reservationGeneration,
                 )
-            }
-            committed = true
-            displaced?.let {
-                if (!store.remove(it.platformAlarmId)) {
-                    Log.e(TAG, "Failed to retire a displaced native alarm.")
-                }
             }
             if (!activationCleanupStore.clear()) {
                 return scheduleFailure(
@@ -828,53 +810,6 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                 request.reservationId,
                 request.reservationGeneration,
             )
-        } finally {
-            // Runs after the cleanup above has freed the new alarm's slot.
-            if (!committed) displaced?.let(::restoreDisplaced)
-        }
-    }
-
-    private fun restoreDisplaced(request: AlarmRequest) {
-        try {
-            armAlarmClock(appContext, alarmManager, request)
-        } catch (error: RuntimeException) {
-            Log.e(TAG, "Failed to restore a displaced native alarm.", error)
-        }
-    }
-
-    /**
-     * Arms [request]. At the OS alarm count limit the nearest alarms win: the latest one
-     * further ahead than this request gives up its slot, and the app registers it again
-     * when there is room. That alarm is handed to [onDisplaced] with its row and authority
-     * intact, for the caller to retire or restore. Returns false when the limit left
-     * [request] unregistered.
-     */
-    private fun armKeepingNearest(
-        request: AlarmRequest,
-        arm: () -> Unit,
-        onDisplaced: (AlarmRequest) -> Unit,
-    ): Boolean {
-        try {
-            arm()
-            return true
-        } catch (error: IllegalStateException) {
-            if (!error.isAlarmLimit()) throw error
-        }
-        val latest = store.all()
-            .filter {
-                it.state == AlarmState.SCHEDULED &&
-                    it.scheduledAtMillis > request.scheduledAtMillis
-            }
-            .maxByOrNull { it.scheduledAtMillis }
-            ?: return false
-        alarmManager.cancel(AlarmIntents.receiver(appContext, latest.platformAlarmId))
-        onDisplaced(latest)
-        return try {
-            arm()
-            true
-        } catch (error: IllegalStateException) {
-            if (!error.isAlarmLimit()) throw error
-            false
         }
     }
 
@@ -1003,20 +938,15 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                 request.reservationGeneration,
             )
         }
-        val armReplacement = {
-            beforeAlarmManagerMutation()
-            armAlarmClock(appContext, alarmManager, replacement)
-        }
         try {
-            try {
-                armReplacement()
-            } catch (error: IllegalStateException) {
-                if (!error.isAlarmLimit()) throw error
-                // The old alarm's slot goes to its replacement. Recovery arms the
-                // old one again if this fails too.
-                alarmManager.cancel(AlarmIntents.receiver(appContext, existing.platformAlarmId))
-                armReplacement()
-            }
+            beforeAlarmManagerMutation()
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(
+                    replacement.scheduledAtMillis,
+                    AlarmIntents.showIntent(appContext, replacementPlatformAlarmId),
+                ),
+                AlarmIntents.receiver(appContext, replacementPlatformAlarmId),
+            )
             journal = journal.copy(phase = AlarmReplacementPhase.CANDIDATE_ARMED)
             if (!journalStore.save(journal)) {
                 AndroidAlarmReplacementRecovery.reconcile(appContext, appContext)
@@ -1100,6 +1030,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                 cancelOne(occurrenceId, reservationId, reservationGeneration, platformAlarmId)
             }
         }
+        syncArmedAlarms(appContext, appContext)
         return mutableResponse("alarms" to results)
     }
 
@@ -1439,6 +1370,8 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                 failureMessage = authorityFailure,
             )
         }
+        syncArmedAlarms(appContext, appContext)
+        val beyondWindow = alarmIdsBeyondWindow(store)
         InventoryResponse(
             response = mutableResponse(
                 "reservations" to snapshot.requests.map { request ->
@@ -1448,7 +1381,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                         "occurrenceId" to request.occurrenceId,
                         "wakePlanId" to request.wakePlanId,
                         "platformAlarmId" to request.platformAlarmId,
-                        "status" to snapshot.status(appContext, request),
+                        "status" to snapshot.status(appContext, request, beyondWindow),
                     )
                 },
             ),
@@ -1518,7 +1451,6 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
         const val CHANNEL_NAME = "net.xpadev.calarm/native_alarm"
         const val SCHEMA_VERSION = 1
         const val ALARM_CHANNEL_ID = AlarmNotificationChannel.ID
-        private const val TAG = "CalarmAlarmBridge"
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 7103
         private const val PERMISSION_PREFERENCES = "native_alarm_permissions"
         private const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_requested"

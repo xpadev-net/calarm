@@ -11,11 +11,7 @@ object AlarmRestore {
     }
 
     fun restore(storageContext: Context, serviceContext: Context) {
-        val appContext = serviceContext.applicationContext
-        val alarmManager = appContext.getSystemService(AlarmManager::class.java)
-        restoreInternal(storageContext, appContext) { request ->
-            armAlarmClock(appContext, alarmManager, request)
-        }
+        restoreInternal(storageContext, serviceContext.applicationContext, null)
     }
 
     internal fun restoreForTest(
@@ -29,7 +25,7 @@ object AlarmRestore {
     private fun restoreInternal(
         storageContext: Context,
         appContext: Context,
-        schedule: (AlarmRequest) -> Unit,
+        schedule: ((AlarmRequest) -> Unit)?,
     ) {
         AndroidAlarmMutationTransaction.run restore@ {
             val alarmManager = appContext.getSystemService(AlarmManager::class.java)
@@ -98,32 +94,7 @@ object AlarmRestore {
                 )
                 return@restore
             }
-            requests.asSequence()
-                .filter { it.state != AlarmState.RINGING && it.scheduledAtMillis > now }
-                // Nearest first, so that the alarm limit leaves out the furthest ones.
-                .sortedBy { it.scheduledAtMillis }
-                .forEach { request ->
-                    try {
-                        schedule(request)
-                    } catch (error: RuntimeException) {
-                        if (error.isAlarmLimit()) {
-                            // Retired, so that the app registers it again as a new
-                            // generation instead of finding a row that never fires.
-                            Log.w(TAG, "Alarm limit reached: ${request.platformAlarmId}", error)
-                            if (!store.remove(request.platformAlarmId)) {
-                                Log.e(TAG, "Failed to retire an alarm beyond the limit.")
-                            }
-                        } else {
-                            Log.w(
-                                TAG,
-                                "Failed to re-arm a future native alarm during restore; " +
-                                    "keeping the row for a later boot or permission-state " +
-                                    "retry: ${request.platformAlarmId}",
-                                error,
-                            )
-                        }
-                    }
-                }
+            syncArmedAlarms(storageContext, appContext, rearm = true, arm = schedule)
         }
     }
 

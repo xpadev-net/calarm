@@ -11,6 +11,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.os.Build
+import android.os.PersistableBundle
 import android.util.Log
 
 /**
@@ -22,19 +23,30 @@ internal object CoverageNotice {
     private const val JOB_ID = 0x43414c01
     private const val CHANNEL_ID = "reservation_notices"
     private const val TAG = "calarm.coverageNotice"
+    private const val PREFERENCES_NAME = "coverage_notice"
+    private const val KEY_NOTIFY_AT = "notifyAtMillis"
+    private val lock = Any()
 
-    fun set(context: Context, notifyAtMillis: Long?) {
+    fun set(context: Context, notifyAtMillis: Long?): Unit = synchronized(lock) {
+        val editor = preferences(context).edit()
+        if (notifyAtMillis == null) {
+            editor.remove(KEY_NOTIFY_AT)
+        } else {
+            editor.putLong(KEY_NOTIFY_AT, notifyAtMillis)
+        }
+        check(editor.commit()) { "Failed to persist the coverage notice." }
         val scheduler = context.getSystemService(JobScheduler::class.java)
         context.getSystemService(NotificationManager::class.java).cancel(TAG, JOB_ID)
         if (notifyAtMillis == null) {
             scheduler.cancel(JOB_ID)
-            return
+            return@synchronized
         }
         val job = JobInfo.Builder(
             JOB_ID,
             ComponentName(context, CoverageNoticeJobService::class.java),
         )
             .setMinimumLatency((notifyAtMillis - System.currentTimeMillis()).coerceAtLeast(0L))
+            .setExtras(PersistableBundle().apply { putLong(KEY_NOTIFY_AT, notifyAtMillis) })
             .setPersisted(true)
             .build()
         check(scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) {
@@ -42,8 +54,17 @@ internal object CoverageNotice {
         }
     }
 
-    /** Without notification permission the system drops the notice. */
-    fun show(context: Context) {
+    /** The job's time. */
+    fun timeOf(params: JobParameters?): Long? = params?.extras?.getLong(KEY_NOTIFY_AT)
+
+    /**
+     * Posts the notice of the job set for [notifyAtMillis], unless it was cancelled or moved
+     * after that job started. Without notification permission the system drops it.
+     */
+    fun show(context: Context, notifyAtMillis: Long?): Unit = synchronized(lock) {
+        if (notifyAtMillis != preferences(context).getLong(KEY_NOTIFY_AT, -1L)) {
+            return@synchronized
+        }
         val manager = context.getSystemService(NotificationManager::class.java)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -77,11 +98,14 @@ internal object CoverageNotice {
             Log.w(TAG, "The coverage notice could not be shown.", error)
         }
     }
+
+    private fun preferences(context: Context) =
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 }
 
 class CoverageNoticeJobService : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
-        CoverageNotice.show(this)
+        CoverageNotice.show(this, CoverageNotice.timeOf(params))
         return false
     }
 

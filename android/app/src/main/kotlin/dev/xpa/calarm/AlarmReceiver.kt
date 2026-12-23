@@ -14,6 +14,15 @@ import org.json.JSONObject
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val platformAlarmId = intent.getStringExtra(AlarmIntents.EXTRA_PLATFORM_ALARM_ID) ?: return
+        try {
+            admit(context, platformAlarmId)
+        } finally {
+            // The alarm that fired left room for the next one.
+            syncArmedAlarms(context, context, delivering = platformAlarmId)
+        }
+    }
+
+    private fun admit(context: Context, platformAlarmId: String) {
         val recovery = AndroidAlarmReplacementRecovery.reconcile(
             storageContext = context,
             serviceContext = context,

@@ -311,8 +311,14 @@ data class AlarmInventorySnapshot(
     val corruptKeys: List<String> = emptyList(),
     val duplicateIdentity: String? = null,
 ) {
-    fun status(context: Context, request: AlarmRequest): String {
+    fun status(
+        context: Context,
+        request: AlarmRequest,
+        beyondWindow: Set<String> = emptySet(),
+    ): String {
         if (request.state == AlarmState.RINGING) return AlarmState.RINGING.value
+        // Reserved all the same: it is registered once it comes within the window.
+        if (request.platformAlarmId in beyondWindow) return AlarmState.SCHEDULED.value
         return if (AlarmIntents.existingReceiver(context, request.platformAlarmId) == null) {
             "unknown"
         } else {
