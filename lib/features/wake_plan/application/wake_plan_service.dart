@@ -1461,6 +1461,13 @@ class WakePlanService {
           AlarmOccurrenceStatus.scheduled => occurrence.copyWith(
             platformAlarmId: null,
             failureReason: null,
+            // iOS retires the generation of an alarm it no longer holds, so
+            // registering a future one again needs the next generation.
+            reservationGeneration:
+                occurrence.platformAlarmId != null &&
+                    occurrence.scheduledAt.toDateTime().isAfter(now)
+                ? occurrence.reservationGeneration + 1
+                : occurrence.reservationGeneration,
             updatedAt: now,
           ),
           AlarmOccurrenceStatus.userEnablePending => occurrence.copyWith(
