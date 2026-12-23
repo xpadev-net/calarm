@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:math';
 
 import '../../../core/platform/native_alarm_gateway.dart';
 import '../../../core/time/time.dart';
@@ -2289,7 +2290,7 @@ class WakePlanService {
     List<AlarmOccurrence>? existingOccurrences,
     List<AlarmOccurrence> retiredOccurrences = const [],
   }) async {
-    final occurrenceBundle = _rebindRetiredReservationSlots(
+    final occurrenceBundle = _advanceRetiredGenerations(
       bundle: await _buildOccurrenceBundle(plan: plan, now: now),
       retiredOccurrences: retiredOccurrences,
       existingOccurrences: existingOccurrences ?? const [],
@@ -3163,114 +3164,47 @@ class WakePlanService {
     );
   }
 
-  WakePlanOccurrenceBundle _rebindRetiredReservationSlots({
+  /// An occurrence keeps its own reservation for life. Registering it again
+  /// after that reservation was cancelled needs a newer generation, because
+  /// the native side rejects a retired one.
+  WakePlanOccurrenceBundle _advanceRetiredGenerations({
     required WakePlanOccurrenceBundle bundle,
     required List<AlarmOccurrence> retiredOccurrences,
     required List<AlarmOccurrence> existingOccurrences,
   }) {
-    if (bundle.occurrences.isEmpty ||
-        (retiredOccurrences.isEmpty && existingOccurrences.isEmpty)) {
-      return bundle;
-    }
-    final retired =
-        retiredOccurrences
-            .where((occurrence) => occurrence.platformAlarmId == null)
-            .toList(growable: false)
-          ..sort((left, right) {
-            final time = left.scheduledAt.toDateTime().compareTo(
-              right.scheduledAt.toDateTime(),
-            );
-            return time != 0 ? time : left.id.compareTo(right.id);
-          });
-    final desiredIds = bundle.occurrences
-        .map((occurrence) => occurrence.id)
-        .toSet();
     final retiredById = {
-      for (final occurrence in retired)
-        if (desiredIds.contains(occurrence.id)) occurrence.id: occurrence,
+      for (final occurrence in retiredOccurrences)
+        if (occurrence.platformAlarmId == null) occurrence.id: occurrence,
     };
     final existingById = {
       for (final occurrence in existingOccurrences) occurrence.id: occurrence,
     };
-    final highestGenerationByReservation = <String, int>{};
-    for (final occurrence in [...existingOccurrences, ...retired]) {
-      final current = highestGenerationByReservation[occurrence.reservationId];
-      if (current == null || current < occurrence.reservationGeneration) {
-        highestGenerationByReservation[occurrence.reservationId] =
-            occurrence.reservationGeneration;
-      }
-    }
-    final exactRetiredReservationIds = retiredById.values
-        .map((occurrence) => occurrence.reservationId)
-        .toSet();
-    final retiredIds = retired.map((occurrence) => occurrence.id).toSet();
-    final retainedReservationIds = existingOccurrences
-        .where(
-          (occurrence) =>
-              desiredIds.contains(occurrence.id) &&
-              !retiredIds.contains(occurrence.id),
-        )
-        .map((occurrence) => occurrence.reservationId)
-        .toSet();
-    final fallbackRetired = retired
-        .where(
-          (occurrence) =>
-              !exactRetiredReservationIds.contains(occurrence.reservationId) &&
-              !retainedReservationIds.contains(occurrence.reservationId),
-        )
-        .iterator;
-    final requestByOccurrenceId = {
-      for (final request in bundle.requests) request.occurrenceId: request,
-    };
-    final reboundOccurrences = <AlarmOccurrence>[];
-    final reboundRequests = <NativeAlarmScheduleRequest>[];
+    final occurrences = <AlarmOccurrence>[];
+    final requests = <NativeAlarmScheduleRequest>[];
     for (var index = 0; index < bundle.occurrences.length; index += 1) {
-      final desired = bundle.occurrences[index];
-      final exactRetired = retiredById[desired.id];
-      final existing = existingById[desired.id];
-      AlarmOccurrence rebound;
-      if (exactRetired != null &&
-          exactRetired.wakePlanId == desired.wakePlanId) {
-        rebound = desired.copyWith(
-          reservationId: exactRetired.reservationId,
-          reservationGeneration:
-              highestGenerationByReservation[exactRetired.reservationId]! + 1,
+      var occurrence = bundle.occurrences[index];
+      final request = bundle.requests[index];
+      final retired = retiredById[occurrence.id];
+      final prior = existingById[occurrence.id] ?? retired;
+      if (prior != null) {
+        final isRetired =
+            retired != null || prior.status == AlarmOccurrenceStatus.cancelled;
+        final generation = max(
+          prior.reservationGeneration,
+          retired?.reservationGeneration ?? 0,
         );
-      } else if (existing != null &&
-          existing.wakePlanId == desired.wakePlanId) {
-        final highestGeneration =
-            highestGenerationByReservation[existing.reservationId]!;
-        rebound = desired.copyWith(
-          reservationId: existing.reservationId,
-          reservationGeneration:
-              highestGeneration > existing.reservationGeneration
-              ? highestGeneration + 1
-              : existing.reservationGeneration,
+        occurrence = occurrence.copyWith(
+          reservationId: prior.reservationId,
+          reservationGeneration: isRetired ? generation + 1 : generation,
         );
-      } else {
-        AlarmOccurrence? prior;
-        while (fallbackRetired.moveNext()) {
-          if (fallbackRetired.current.wakePlanId == desired.wakePlanId) {
-            prior = fallbackRetired.current;
-            break;
-          }
-        }
-        rebound = prior == null
-            ? desired
-            : desired.copyWith(
-                reservationId: prior.reservationId,
-                reservationGeneration:
-                    highestGenerationByReservation[prior.reservationId]! + 1,
-              );
       }
-      final request = requestByOccurrenceId[desired.id]!;
-      reboundOccurrences.add(rebound);
-      reboundRequests.add(
+      occurrences.add(occurrence);
+      requests.add(
         NativeAlarmScheduleRequest(
-          occurrenceId: rebound.id,
-          reservationId: rebound.reservationId,
-          reservationGeneration: rebound.reservationGeneration,
-          wakePlanId: rebound.wakePlanId,
+          occurrenceId: occurrence.id,
+          reservationId: occurrence.reservationId,
+          reservationGeneration: occurrence.reservationGeneration,
+          wakePlanId: occurrence.wakePlanId,
           scheduledAt: request.scheduledAt,
           targetAt: request.targetAt,
           indexInPlan: request.indexInPlan,
@@ -3281,8 +3215,8 @@ class WakePlanService {
       );
     }
     return WakePlanOccurrenceBundle(
-      occurrences: reboundOccurrences,
-      requests: reboundRequests,
+      occurrences: occurrences,
+      requests: requests,
       hasActiveExceptions: bundle.hasActiveExceptions,
     );
   }

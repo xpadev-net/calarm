@@ -268,6 +268,41 @@ void main() {
     });
   });
 
+  group('WakePlanService edited identities', () {
+    test('widening the window after shifting the time keeps alarms', () async {
+      final database = WakePlanDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final gateway = FakeNativeAlarmGateway();
+      final subject = WakePlanService(
+        repository: WakePlanRepository(database),
+        nativeAlarmGateway: gateway,
+        clock: () => now,
+        coordinator: WakePlanMutationCoordinator(),
+      );
+      final eight = TimeOfDayMinutes.fromHourMinute(hour: 8, minute: 0);
+
+      await subject.createPlan(buildPlan());
+      await subject.editPlan(buildPlan(targetTimeOverride: eight));
+      final result = await subject.editPlan(
+        buildPlan(
+          targetTimeOverride: eight,
+          startOffset: const Duration(hours: 1),
+        ),
+      );
+      final reconciled = await subject.reconcileSchedules();
+
+      expect(result.status, WakePlanSchedulingStatus.scheduled);
+      expect(
+        reconciled.every((r) => r.status == WakePlanSchedulingStatus.scheduled),
+        isTrue,
+      );
+      expect(gateway.inventoryRows, hasLength(13));
+      for (final row in gateway.inventoryRows) {
+        expect(row.reservationId, row.occurrenceId);
+      }
+    });
+  });
+
   group('WakePlanService createPlan', () {
     test(
       'saves plan, generates occurrences, schedules them, and persists ids',
@@ -5726,11 +5761,10 @@ void main() {
         expect(gateway.cancelledOccurrences.map((request) => request.idLabel), [
           'old-future-1/authoritative-native-id',
         ]);
-        final rebound = gateway.inventoryRows
-            .where((row) => row.reservationId == occurrence.id)
-            .single;
-        expect(rebound.occurrenceId, isNot(occurrence.id));
-        expect(rebound.reservationGeneration, 1);
+        expect(
+          gateway.inventoryRows.map((row) => row.reservationId),
+          isNot(contains(occurrence.id)),
+        );
       },
     );
 
@@ -5909,60 +5943,6 @@ void main() {
               .singleWhere((occurrence) => occurrence.id == 'plan-1:20640:410')
               .status,
           AlarmOccurrenceStatus.userDisabled,
-        );
-      },
-    );
-
-    test(
-      'recreates a historical occurrence above the slot high water mark',
-      () async {
-        final plan = buildPlan();
-        final historical = buildOccurrence(
-          id: 'plan-1:20640:405',
-          time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 45),
-          reservationId: 'stable-round-trip-slot',
-          reservationGeneration: 0,
-          status: AlarmOccurrenceStatus.cancelled,
-          platformAlarmId: null,
-        );
-        final current = buildOccurrence(
-          id: 'replacement-occurrence',
-          time: TimeOfDayMinutes.fromHourMinute(hour: 6, minute: 45),
-          reservationId: historical.reservationId,
-          reservationGeneration: 1,
-          platformAlarmId: 'native-replacement',
-        );
-        final store = _LoggingWakePlanServiceStore(currentPlan: plan)
-          ..reservedOccurrences = [current]
-          ..storedOccurrences = [historical, current];
-        final gateway = FakeNativeAlarmGateway()
-          ..inventoryRows.add(
-            NativeAlarmInventoryRow(
-              reservationId: current.reservationId,
-              reservationGeneration: current.reservationGeneration,
-              occurrenceId: current.id,
-              wakePlanId: current.wakePlanId,
-              platformAlarmId: current.platformAlarmId!,
-              status: NativeAlarmReservationStatus.scheduled,
-            ),
-          );
-
-        final result = await service(
-          store: store,
-          gateway: gateway,
-        ).editPlan(plan.copyWith(soundId: 'round-trip-edit'));
-
-        expect(result.status, WakePlanSchedulingStatus.scheduled);
-        final recreated = gateway.scheduledRequests.singleWhere(
-          (request) => request.occurrenceId == historical.id,
-        );
-        expect(recreated.reservationId, historical.reservationId);
-        expect(recreated.reservationGeneration, 2);
-        expect(
-          gateway.inventoryRows.where(
-            (row) => row.reservationId == historical.reservationId,
-          ),
-          hasLength(1),
         );
       },
     );
@@ -6528,7 +6508,7 @@ void main() {
         expect(gateway.scheduledRequests, hasLength(5));
         expect(gateway.cancelledOccurrences.map((request) => request.idLabel), [
           'old-future-1/old-native-1',
-          'plan-1:20640:435/platform-old-future-1',
+          'plan-1:20640:435/platform-plan-1:20640:435',
           'plan-1:20640:445/platform-plan-1:20640:445',
           'plan-1:20640:450/platform-plan-1:20640:450',
         ]);
@@ -6670,7 +6650,7 @@ void main() {
           gateway.scheduledRequests.last.reservationId,
           'plan-1:20640:1380',
         );
-        expect(gateway.scheduledRequests.last.reservationGeneration, 2);
+        expect(gateway.scheduledRequests.last.reservationGeneration, 1);
         expect(gateway.scheduledRequests.last.targetAt, DateTime(2026, 7, 7));
       },
     );
@@ -7116,7 +7096,7 @@ void main() {
           ],
           cancelFailuresByCall: [
             {},
-            {'platform-old-future-1'},
+            {'platform-plan-1:20640:435'},
           ],
         );
 
@@ -7146,7 +7126,7 @@ void main() {
               .where((occurrence) => occurrence.id == 'plan-1:20640:435')
               .single
               .platformAlarmId,
-          'platform-old-future-1',
+          'platform-plan-1:20640:435',
         );
         expect(
           store.storedOccurrences
