@@ -105,28 +105,28 @@ class AlarmSoundService : Service() {
          * Starts, updates or stops the service to match the stored ringing
          * alarms. Returns false if Android refused to start it.
          */
-        fun refresh(context: Context): Boolean {
-            val appContext = context.applicationContext
-            val intent = Intent(appContext, AlarmSoundService::class.java)
-            return try {
-                if (currentlyRinging(context).isEmpty()) {
-                    // Stopping a service before it has entered the foreground
-                    // crashes the app. A pending one stops itself instead.
-                    if (!startPending) appContext.stopService(intent)
-                } else if (!mayRunInForeground(appContext)) {
-                    // Android 14 throws from startForeground in this case.
-                    return false
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    appContext.startForegroundService(intent)
-                    startPending = true
-                } else {
-                    appContext.startService(intent)
+        fun refresh(context: Context): Boolean = AndroidAlarmMutationTransaction.run {
+                val appContext = context.applicationContext
+                val intent = Intent(appContext, AlarmSoundService::class.java)
+                try {
+                    if (currentlyRinging(context).isEmpty()) {
+                        // Stopping a service before it has entered the foreground
+                        // crashes the app. A pending one stops itself instead.
+                        if (!startPending) appContext.stopService(intent)
+                    } else if (!mayRunInForeground(appContext)) {
+                        // Android 14 throws from startForeground in this case.
+                        return@run false
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        appContext.startForegroundService(intent)
+                        startPending = true
+                    } else {
+                        appContext.startService(intent)
+                    }
+                    true
+                } catch (error: RuntimeException) {
+                    Log.e(TAG, "Failed to update the alarm sound service.", error)
+                    false
                 }
-                true
-            } catch (error: RuntimeException) {
-                Log.e(TAG, "Failed to update the alarm sound service.", error)
-                false
-            }
         }
     }
 }
