@@ -6,6 +6,7 @@ import '../../../core/platform/native_alarm_gateway.dart';
 import '../../../core/time/time.dart';
 import '../../week_calendar/week_calendar.dart';
 import '../application/wake_plan_service.dart';
+import '../application/occurrence_planner.dart';
 import '../domain/wake_plan_domain.dart';
 import 'create_wake_plan_sheet.dart';
 
@@ -762,25 +763,17 @@ DateTime? _earliestAlarmAtOrAfter(
   DateTime now, {
   TimeOfDayMinutes? overrideTargetTime,
 }) {
-  final targetAt = overrideTargetTime == null
-      ? plan.targetAt(day)
-      : day.at(overrideTargetTime);
-  final startAt = targetStartAt(
-    targetAt: targetAt,
-    startOffset: plan.startOffset,
+  final instance = const OccurrencePlanner().wakeInstanceFor(
+    plan,
+    day,
+    overrideTargetTime: overrideTargetTime,
   );
-  for (
-    var alarmAt = startAt;
-    alarmAt.isBefore(targetAt);
-    alarmAt = alarmAt.add(plan.interval)
-  ) {
-    if (!plan.instantOf(DateMinute.fromDateTime(alarmAt)).isBefore(now)) {
-      return alarmAt;
+  for (final occurrence in instance.occurrences) {
+    if (!plan.instantOf(occurrence.scheduledAt).isBefore(now)) {
+      return occurrence.scheduledAt.toDateTime();
     }
   }
-  return plan.instantOf(DateMinute.fromDateTime(targetAt)).isBefore(now)
-      ? null
-      : targetAt;
+  return null;
 }
 
 String _repeatLabel(RepeatRule repeatRule) {

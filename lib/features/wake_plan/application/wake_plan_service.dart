@@ -602,9 +602,14 @@ class WakePlanService {
 
   Future<WakePlanSchedulingResult> _createPlan(WakePlan plan) async {
     final now = _clock();
+    // A retry after a partial failure saves the same plan again, possibly after
+    // the device has changed zones.
+    final existing = await _store.fetchWakePlan(plan.id);
     final persistedPlan = plan.copyWith(
       updatedAt: now,
-      timeZoneId: plan.timeZoneId ?? await _newPlanTimeZoneId(),
+      timeZoneId: existing == null
+          ? plan.timeZoneId ?? await _newPlanTimeZoneId()
+          : existing.timeZoneId,
     );
     await _store.saveWakePlan(persistedPlan);
     final existingOccurrences = await _store.fetchOccurrencesForPlan(plan.id);

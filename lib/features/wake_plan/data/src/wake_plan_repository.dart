@@ -147,6 +147,21 @@ class WakePlanRepository {
     if (!includeDeleted) {
       query.where((row) => row.status.isNotValue(WakePlanStatus.deleted.name));
     }
+    if (!includeExpiredOneTimeHistory) {
+      // Only keeps old history out of the read; the exact check below needs
+      // each plan's zone. Two days cover the difference between any two zones.
+      final cutoffDay =
+          CalendarDay.fromDateTime(
+            now.subtract(oneTimeHistoryRetention),
+          ).daysSinceUnixEpoch -
+          2;
+      query.where(
+        (row) =>
+            (row.repeatType.equals(RepeatType.oneTime.name) &
+                    row.oneTimeDateDays.isSmallerThanValue(cutoffDay))
+                .not(),
+      );
+    }
     query.orderBy([(row) => OrderingTerm.asc(row.targetTimeMinutes)]);
     final rows = await query.get();
 

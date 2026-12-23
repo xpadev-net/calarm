@@ -104,6 +104,14 @@ class OccurrencePlanner {
     );
   }
 
+  /// The alarms of [wakePlan] for [day], whether or not they are still ahead.
+  WakeInstanceDraft wakeInstanceFor(
+    WakePlan wakePlan,
+    CalendarDay day, {
+    TimeOfDayMinutes? overrideTargetTime,
+  }) =>
+      _buildWakeInstance(wakePlan, day, overrideTargetTime: overrideTargetTime);
+
   WakeInstanceDraft _buildWakeInstance(
     WakePlan wakePlan,
     CalendarDay day, {

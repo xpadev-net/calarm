@@ -157,6 +157,14 @@ void main() {
       expect(result.status, AlarmOccurrenceToggleStatus.disabled);
     });
 
+    test('keeps its zone when creation is retried', () async {
+      travel();
+
+      await service.createPlan(_plan());
+
+      expect((await repository.fetchWakePlan('plan-1'))!.timeZoneId, _tokyo);
+    });
+
     test('can be dismissed when it rings', () async {
       travel();
       now = DateTime.utc(2026, 7, 5, 22, 5).toLocal();
