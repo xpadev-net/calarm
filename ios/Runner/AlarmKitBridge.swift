@@ -1,6 +1,9 @@
 @_weakLinked import AlarmKit
 import Flutter
 import Foundation
+import UserNotifications
+
+private let coverageNoticeIdentifier = "calarm.coverageNotice"
 
 let nativeAlarmChannelName = "net.xpadev.calarm/native_alarm"
 let nativeAlarmSchemaVersion = 1
@@ -12,6 +15,7 @@ final class AlarmKitBridge {
   private let scheduleCoordinator = AlarmScheduleCoordinator()
   let mirrorCoordinator = AlarmMirrorCoordinator.shared
   private(set) var pendingNativeAlarmIds = Set<String>()
+  private var coverageNoticeDate: Date?
   private let nativeClient: (any AlarmKitNativeClient)?
   private let replacementBeforeCommit: (() throws -> Void)?
   private let replacementAfterRetireBeforeCommit: (() throws -> Void)?
@@ -68,8 +72,45 @@ final class AlarmKitBridge {
       cancelAlarms(call.arguments, result: result)
     case "scheduleTestAlarm":
       scheduleTestAlarm(call.arguments, result: result)
+    case "setCoverageNotice":
+      setCoverageNotice(call.arguments, result: result)
     default:
       complete(result, FlutterMethodNotImplemented)
+    }
+  }
+
+  // Replies before asking for notification permission, so that an unanswered
+  // prompt never holds up scheduling. Denial only means no notice.
+  private func setCoverageNotice(_ arguments: Any?, result: @escaping FlutterResult) {
+    guard let payload = validatedPayload(arguments, result: result) else { return }
+    coverageNoticeDate = intValue(payloadValue(payload, "notifyAtMillis")).map {
+      Date(timeIntervalSince1970: TimeInterval($0) / 1000.0)
+    }
+    UNUserNotificationCenter.current().removePendingNotificationRequests(
+      withIdentifiers: [coverageNoticeIdentifier]
+    )
+    complete(result, baseResponse())
+    guard coverageNoticeDate != nil else { return }
+    Task { @MainActor [weak self] in
+      let center = UNUserNotificationCenter.current()
+      let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+      // Read again: a later call may have replaced or removed the notice.
+      guard granted, let date = self?.coverageNoticeDate else { return }
+      let content = UNMutableNotificationContent()
+      content.title = "Calarm"
+      content.body = "Your alarms are about to run out. Open Calarm to extend them."
+      content.sound = .default
+      let trigger = UNTimeIntervalNotificationTrigger(
+        timeInterval: max(1, date.timeIntervalSinceNow),
+        repeats: false
+      )
+      try? await center.add(
+        UNNotificationRequest(
+          identifier: coverageNoticeIdentifier,
+          content: content,
+          trigger: trigger
+        )
+      )
     }
   }
 
@@ -825,6 +866,7 @@ final class AlarmKitBridge {
 
     var mirrorEntryPresent = false
     var pendingEntryCreated = false
+    let priorAuthority = (try? loadReservationAuthorities())?[request.reservationId]
     do {
       var mirrorSnapshot: MirrorSnapshot
       do {
@@ -1142,10 +1184,34 @@ final class AlarmKitBridge {
         pendingEntryCreated = true
       }
 
-      let scheduledPlatformAlarmId = try await nativeClientForAlarmKit().schedule(
-        id: alarmId,
-        request: request
-      )
+      let scheduledPlatformAlarmId: String
+      do {
+        scheduledPlatformAlarmId = try await nativeClientForAlarmKit().schedule(
+          id: alarmId,
+          request: request
+        )
+      } catch AlarmManager.AlarmError.maximumLimitReached {
+        // The nearest alarms win: give up the latest one that is further ahead
+        // than this request. The app registers it again when there is room.
+        let later = mirror.values.filter {
+          $0.requiresNativeRestoration != true
+            && ($0.scheduledAt ?? .distantPast) > request.scheduledAt
+        }
+        guard
+          let latest = later.max(by: {
+            ($0.scheduledAt ?? .distantPast) < ($1.scheduledAt ?? .distantPast)
+          }),
+          let latestAlarmId = UUID(uuidString: latest.platformAlarmId)
+        else { throw AlarmManager.AlarmError.maximumLimitReached }
+        try persistRetirement(latest)
+        try nativeClientForAlarmKit().cancel(id: latestAlarmId)
+        mirror.removeValue(forKey: latest.platformAlarmId)
+        try saveMirrorState(mirror, pending: pendingMirror)
+        scheduledPlatformAlarmId = try await nativeClientForAlarmKit().schedule(
+          id: alarmId,
+          request: request
+        )
+      }
       guard try canonicalPlatformAlarmId(scheduledPlatformAlarmId) == platformAlarmId else {
         throw MirrorValidationError.invalid
       }
@@ -1169,6 +1235,11 @@ final class AlarmKitBridge {
           pendingEntryCreated: pendingEntryCreated
         )
         : .uncertain
+      // Nothing was registered, so the app may try this generation again,
+      // possibly with an edited configuration.
+      if cleanup == .nativeAbsent {
+        restoreReservationAuthority(priorAuthority, reservationId: request.reservationId)
+      }
       return ScheduleRow(
         status: "failure",
         platformAlarmId: cleanup == .nativePresent

@@ -37,6 +37,10 @@ abstract class NativeAlarmGateway {
   ///
   /// Older plugins and unsupported platforms treat acknowledgement as a no-op.
   Future<void> acknowledgeAlarmEvents(List<String> eventIds) async {}
+
+  /// Replaces the notification that asks the user to open the app before the
+  /// reservations run out. Null removes it.
+  Future<void> setCoverageNotice(DateTime? notifyAt) async {}
 }
 
 enum NativeAlarmEventType { delivered, dismissed }

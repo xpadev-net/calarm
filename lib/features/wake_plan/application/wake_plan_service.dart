@@ -37,6 +37,7 @@ class WakePlanService {
     HolidaysSnapshot? holidaysSnapshot,
     DeviceTimeZoneId? deviceTimeZoneId,
     int rollingScheduleDays = 7,
+    Duration? coverageNoticeLead,
     required WakePlanMutationCoordinator coordinator,
   }) : this._(
          store: WakePlanRepositoryServiceStore(repository),
@@ -47,6 +48,7 @@ class WakePlanService {
          holidaysSnapshot: holidaysSnapshot ?? _noHolidays,
          deviceTimeZoneId: deviceTimeZoneId ?? _noDeviceTimeZoneId,
          rollingScheduleDays: rollingScheduleDays,
+         coverageNoticeLead: coverageNoticeLead,
        );
 
   WakePlanService.withStore({
@@ -57,6 +59,7 @@ class WakePlanService {
     HolidaysSnapshot? holidaysSnapshot,
     DeviceTimeZoneId? deviceTimeZoneId,
     int rollingScheduleDays = 7,
+    Duration? coverageNoticeLead,
     required WakePlanMutationCoordinator coordinator,
   }) : this._(
          store: store,
@@ -67,6 +70,7 @@ class WakePlanService {
          holidaysSnapshot: holidaysSnapshot ?? _noHolidays,
          deviceTimeZoneId: deviceTimeZoneId ?? _noDeviceTimeZoneId,
          rollingScheduleDays: rollingScheduleDays,
+         coverageNoticeLead: coverageNoticeLead,
        );
 
   WakePlanService._({
@@ -78,6 +82,7 @@ class WakePlanService {
     required this._holidaysSnapshot,
     required this._deviceTimeZoneId,
     required int rollingScheduleDays,
+    required this._coverageNoticeLead,
   }) : _rollingScheduleDays = rollingScheduleDays {
     if (rollingScheduleDays <= 0) {
       throw ArgumentError.value(
@@ -96,6 +101,12 @@ class WakePlanService {
   final HolidaysSnapshot _holidaysSnapshot;
   final DeviceTimeZoneId _deviceTimeZoneId;
   final int _rollingScheduleDays;
+
+  /// Set where reservations are made far ahead for an app that may stay closed
+  /// (iOS). The user is then told this long before they run out, and alarms
+  /// beyond the OS count limit are left for later instead of failing the plan.
+  final Duration? _coverageNoticeLead;
+
   Future<List<WakePlanSchedulingResult>>? _reconciliation;
   bool _reconciliationPending = false;
   final Map<String, Future<WakePlanSchedulingResult>> _createOperations = {};
@@ -118,7 +129,7 @@ class WakePlanService {
     required Completer<WakePlanSchedulingResult> completer,
   }) async {
     try {
-      final result = await _coordinator.run(() => _createPlan(plan));
+      final result = await _mutate(() => _createPlan(plan));
       _createOperations.remove(plan.id);
       completer.complete(result);
     } catch (error, stackTrace) {
@@ -126,6 +137,127 @@ class WakePlanService {
       completer.completeError(error, stackTrace);
     }
   }
+
+  Future<T> _mutate<T>(Future<T> Function() operation) {
+    return _coordinator.run(() async {
+      try {
+        return await operation();
+      } finally {
+        await _updateCoverageNotice();
+      }
+    });
+  }
+
+  /// Moves the "open the app" notification to match what is actually reserved.
+  Future<void> _updateCoverageNotice() async {
+    final lead = _coverageNoticeLead;
+    if (lead == null) {
+      return;
+    }
+    try {
+      final inventory = await _loadNativeInventory();
+      // Without the real reservations, the previous notice is the best guess.
+      if (inventory == null || !inventory.isAuthoritative) {
+        return;
+      }
+      final now = _clock();
+      final end = await _reservationCoverageEnd(inventory, now);
+      var notifyAt = end?.subtract(lead);
+      if (end != null && !notifyAt!.isAfter(now)) {
+        notifyAt = now.add(end.difference(now) ~/ 2);
+      }
+      await _nativeAlarmGateway.setCoverageNotice(notifyAt);
+    } catch (error) {
+      developer.log(
+        'WakePlanService: could not update the coverage notice: $error',
+        name: 'WakePlanService',
+        level: 900,
+      );
+    }
+  }
+
+  /// The earliest point at which an active plan runs out of reservations: its
+  /// last reserved alarm before the first one that is missing. Null when every
+  /// plan is reserved to its end (one-time and truncated series).
+  Future<DateTime?> _reservationCoverageEnd(
+    WakePlanNativeInventorySnapshot inventory,
+    DateTime now,
+  ) async {
+    final reservedIds = {
+      for (final row in inventory.rows)
+        if (row.status == NativeAlarmReservationStatus.scheduled ||
+            row.status == NativeAlarmReservationStatus.ringing)
+          row.occurrenceId,
+    };
+    final snapshot = await _store.fetchReconciliationSnapshot(now: now);
+    DateTime? earliest;
+    for (final plan in snapshot.plans) {
+      if (!plan.isEnabled ||
+          plan.isDeleted ||
+          plan.status == WakePlanStatus.finished) {
+        continue;
+      }
+      final silencedIds = {
+        for (final occurrence in await _store.fetchOccurrencesForPlan(plan.id))
+          if (occurrence.isUserDisabled ||
+              occurrence.status == AlarmOccurrenceStatus.userDisablePending ||
+              occurrence.status == AlarmOccurrenceStatus.dismissed ||
+              occurrence.status == AlarmOccurrenceStatus.missed)
+            occurrence.id,
+      };
+      final horizon = plan.wallClockAt(now).day.addDays(_rollingScheduleDays);
+      final requests =
+          (await _buildOccurrenceBundle(plan: plan, now: now)).requests
+              .where((request) => !silencedIds.contains(request.occurrenceId))
+              .toList()
+            ..sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
+      final repeats = plan.repeatRule.type != RepeatType.oneTime;
+      DateTime? lastReserved;
+      DateTime? firstMissing;
+      for (final request in requests) {
+        // A moved alarm far ahead does not cover the days before it.
+        if (repeats &&
+            lastReserved != null &&
+            plan.wallClockAt(request.scheduledAt).day.compareTo(horizon) >= 0) {
+          break;
+        }
+        if (!reservedIds.contains(request.occurrenceId)) {
+          firstMissing = request.scheduledAt;
+          break;
+        }
+        lastReserved = request.scheduledAt;
+      }
+      final until = plan.repeatRule.until;
+      final continues =
+          repeats && (until == null || until.compareTo(horizon) > 0);
+      if (firstMissing == null && !continues) {
+        continue;
+      }
+      final end = lastReserved ?? firstMissing;
+      if (end != null && (earliest == null || end.isBefore(earliest))) {
+        earliest = end;
+      }
+    }
+    return earliest;
+  }
+
+  bool _isLimitFailure(ScheduleOccurrenceResult result) =>
+      _coverageNoticeLead != null &&
+      result.failureReason == ScheduleFailureReason.osConstraint &&
+      result.platformAlarmId == null;
+
+  /// Whether everything that can be reserved now was reserved.
+  bool _reservedAllThatFits(ScheduleResult result) =>
+      result.isSuccess ||
+      result.occurrences.isNotEmpty &&
+          result.occurrences.every(
+            (occurrence) => occurrence.isSuccess || _isLimitFailure(occurrence),
+          );
+
+  bool _isLeftOutByLimit(AlarmOccurrence occurrence) =>
+      _coverageNoticeLead != null &&
+      occurrence.status == AlarmOccurrenceStatus.failed &&
+      occurrence.failureReason == ScheduleFailureReason.osConstraint.name;
 
   Future<List<AlarmOccurrence>> fetchOccurrencesForPlan(String wakePlanId) {
     return _coordinator.run(() async {
@@ -153,7 +285,7 @@ class WakePlanService {
     required String occurrenceId,
     required bool enabled,
   }) {
-    return _coordinator.run(
+    return _mutate(
       () => _setOccurrenceEnabled(
         wakePlanId: wakePlanId,
         occurrenceId: occurrenceId,
@@ -652,7 +784,7 @@ class WakePlanService {
       do {
         _reconciliationPending = false;
         try {
-          results = await _coordinator.run(_runReconciliation);
+          results = await _mutate(_runReconciliation);
           hasError = false;
         } catch (error, stackTrace) {
           hasError = true;
@@ -1726,7 +1858,7 @@ class WakePlanService {
   }
 
   Future<WakePlanSchedulingResult> editPlan(WakePlan plan) async {
-    return _coordinator.run(() => _editPlan(plan));
+    return _mutate(() => _editPlan(plan));
   }
 
   /// Drops any per-occurrence exception that no longer applies under
@@ -2211,7 +2343,7 @@ class WakePlanService {
   }
 
   Future<WakePlanSchedulingResult> deletePlan(String wakePlanId) {
-    return _coordinator.run(() => _deletePlan(wakePlanId));
+    return _mutate(() => _deletePlan(wakePlanId));
   }
 
   Future<WakePlanSchedulingResult> _deletePlan(String wakePlanId) async {
@@ -2331,9 +2463,7 @@ class WakePlanService {
     required WakePlan wakePlan,
     required CalendarDay day,
   }) {
-    return _coordinator.run(
-      () => _skipOccurrence(wakePlan: wakePlan, day: day),
-    );
+    return _mutate(() => _skipOccurrence(wakePlan: wakePlan, day: day));
   }
 
   Future<WakePlanSchedulingResult> _skipOccurrence({
@@ -2389,9 +2519,7 @@ class WakePlanService {
     required WakePlan wakePlan,
     required CalendarDay day,
   }) {
-    return _coordinator.run(
-      () => _undoSkipOccurrence(wakePlan: wakePlan, day: day),
-    );
+    return _mutate(() => _undoSkipOccurrence(wakePlan: wakePlan, day: day));
   }
 
   Future<WakePlanSchedulingResult> _undoSkipOccurrence({
@@ -2448,7 +2576,7 @@ class WakePlanService {
     required CalendarDay toDay,
     TimeOfDayMinutes? toTime,
   }) {
-    return _coordinator.run(
+    return _mutate(
       () => _moveOccurrence(
         wakePlan: wakePlan,
         fromDay: fromDay,
@@ -2562,7 +2690,7 @@ class WakePlanService {
     required WakePlan wakePlan,
     required CalendarDay fromDay,
   }) {
-    return _coordinator.run(
+    return _mutate(
       () => _deleteThisAndFollowing(wakePlan: wakePlan, fromDay: fromDay),
     );
   }
@@ -2691,10 +2819,12 @@ class WakePlanService {
         .toList(growable: false);
 
     final hasFailedOccurrences = reconciledOccurrences.any(
-      (occurrence) => occurrence.status == AlarmOccurrenceStatus.failed,
+      (occurrence) =>
+          occurrence.status == AlarmOccurrenceStatus.failed &&
+          !_isLeftOutByLimit(occurrence),
     );
     final hasScheduleFailure =
-        !scheduleResult.isSuccess || hasFailedOccurrences;
+        !_reservedAllThatFits(scheduleResult) || hasFailedOccurrences;
     final status = persistenceError != null
         ? WakePlanSchedulingStatus.recoveryRequired
         : hasScheduleFailure
@@ -2959,10 +3089,12 @@ class WakePlanService {
         )
         .toList(growable: false);
     final hasFailedOccurrences = completedOccurrences.any(
-      (occurrence) => occurrence.status == AlarmOccurrenceStatus.failed,
+      (occurrence) =>
+          occurrence.status == AlarmOccurrenceStatus.failed &&
+          !_isLeftOutByLimit(occurrence),
     );
     final hasScheduleFailure =
-        !scheduleResult.isSuccess || hasFailedOccurrences;
+        !_reservedAllThatFits(scheduleResult) || hasFailedOccurrences;
     final needsRecovery =
         persistenceError != null ||
         pendingEnableReconciliation.hasUnresolved ||
@@ -4104,6 +4236,8 @@ class WakePlanService {
     );
     final persistenceError = await _trySaveAlarmOccurrences(mergedOccurrences);
     return WakePlanRestorationResult(
+      toleratesAlarmLimit:
+          _coverageNoticeLead != null && _reservedAllThatFits(scheduleResult),
       scheduleResult: scheduleResult,
       occurrences: mergedOccurrences,
       databaseStateKnown: persistenceError == null,

@@ -46,6 +46,15 @@ extension AlarmKitBridge {
     )
   }
 
+  func restoreReservationAuthority(
+    _ authority: ReservationAuthorityRecord?,
+    reservationId: String
+  ) {
+    guard var authorities = try? loadReservationAuthorities() else { return }
+    authorities[reservationId] = authority
+    try? saveReservationAuthorities(authorities)
+  }
+
   func validateAuthorityConsistency(_ snapshot: MirrorSnapshot) throws {
     var authorities = try loadReservationAuthorities()
     var didAddLegacyAuthority = false
