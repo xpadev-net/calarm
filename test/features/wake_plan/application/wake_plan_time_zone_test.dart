@@ -130,6 +130,8 @@ void main() {
       await database.close();
       database = WakePlanDatabase(NativeDatabase.memory());
       repository = WakePlanRepository(database);
+      // The plan below reuses the occurrence ids of the one from setUp.
+      gateway = FakeNativeAlarmGateway();
       deviceTimeZoneId = _newYork;
       now = DateTime.utc(2026, 7, 6, 9).toLocal();
       service = WakePlanService(
@@ -139,7 +141,8 @@ void main() {
         deviceTimeZoneId: () async => deviceTimeZoneId,
         coordinator: WakePlanMutationCoordinator(),
       );
-      await service.createPlan(_plan());
+      final created = await service.createPlan(_plan());
+      expect(created.status, WakePlanSchedulingStatus.scheduled);
       deviceTimeZoneId = _tokyo;
       final occurrence = (await repository.fetchOccurrencesForPlan(
         'plan-1',
