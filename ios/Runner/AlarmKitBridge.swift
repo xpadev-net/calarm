@@ -1215,15 +1215,22 @@ final class AlarmKitBridge {
           )
         } catch {
           // Nothing took the place of the alarm that was given up, so it returns.
-          if let previous = latest.scheduleRequest(),
-            (try? await nativeClientForAlarmKit().schedule(
-              id: latestAlarmId,
-              request: previous
-            )) != nil
-          {
+          // It is recorded as pending first, so AlarmKit never holds an alarm
+          // the mirror does not know about.
+          if let previous = latest.scheduleRequest() {
             restoreReservationAuthority(latestAuthority, reservationId: latest.reservationId)
-            mirror[latest.platformAlarmId] = latest
-            try? saveMirrorState(mirror, pending: pendingMirror)
+            pendingMirror[latest.platformAlarmId] = latest
+            try saveMirrorState(mirror, pending: pendingMirror)
+            let restored =
+              (try? await nativeClientForAlarmKit().schedule(
+                id: latestAlarmId,
+                request: previous
+              )) != nil
+            if restored {
+              pendingMirror.removeValue(forKey: latest.platformAlarmId)
+              mirror[latest.platformAlarmId] = latest
+              try? saveMirrorState(mirror, pending: pendingMirror)
+            }
           }
           throw error
         }
