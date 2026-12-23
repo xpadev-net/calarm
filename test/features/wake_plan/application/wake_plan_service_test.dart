@@ -3582,6 +3582,50 @@ void main() {
       },
     );
 
+    test('expired one-time history that still rings is not missed', () async {
+      final eventNow = DateTime(2026, 7, 6, 8);
+      final occurrence = buildOccurrence(
+        id: 'expired-ringing',
+        platformAlarmId: 'native-ringing',
+      );
+      final database = WakePlanDatabase(NativeDatabase.memory());
+      final repository = WakePlanRepository(database);
+      final gateway = _CountingInventoryGateway()
+        ..inventoryRows.add(
+          NativeAlarmInventoryRow(
+            reservationId: occurrence.id,
+            occurrenceId: occurrence.id,
+            wakePlanId: occurrence.wakePlanId,
+            platformAlarmId: 'native-ringing',
+            status: NativeAlarmReservationStatus.ringing,
+          ),
+        )
+        ..pendingAlarmEvents.add(
+          NativeAlarmEvent(
+            eventId: 'delivered-ringing',
+            platformAlarmId: 'native-ringing',
+            type: NativeAlarmEventType.delivered,
+            timestamp: eventNow.subtract(const Duration(minutes: 50)),
+          ),
+        );
+      try {
+        await repository.saveWakePlan(buildPlan());
+        await repository.saveAlarmOccurrences([occurrence]);
+
+        await WakePlanService(
+          repository: repository,
+          nativeAlarmGateway: gateway,
+          coordinator: WakePlanMutationCoordinator(),
+          clock: () => eventNow,
+        ).reconcileSchedules();
+
+        final persisted = await repository.fetchAlarmOccurrence(occurrence.id);
+        expect(persisted!.status, AlarmOccurrenceStatus.ringing);
+      } finally {
+        await database.close();
+      }
+    });
+
     test('per-plan prewrite failure continues with later plans', () async {
       final secondPlan = buildPlan(
         id: 'plan-2',

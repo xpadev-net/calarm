@@ -1031,7 +1031,20 @@ class WakePlanService {
       for (final occurrence in eventMatches.occurrences)
         occurrence.id: occurrence,
     };
-    final activePlanIds = snapshot.plans
+    final snapshotPlanIds = snapshot.plans.map((plan) => plan.id).toSet();
+    // A one-time plan can become history, and leave the snapshot, while its
+    // alarm still rings.
+    final ringingHistoryPlans = [
+      for (final planId in {
+        for (final row in inventory?.rows ?? const <NativeAlarmInventoryRow>[])
+          if (row.status == NativeAlarmReservationStatus.ringing &&
+              !snapshotPlanIds.contains(row.wakePlanId) &&
+              !snapshot.corruptPlanIds.contains(row.wakePlanId))
+            row.wakePlanId,
+      })
+        await _store.fetchWakePlan(planId),
+    ].whereType<WakePlan>();
+    final activePlanIds = [...snapshot.plans, ...ringingHistoryPlans]
         .where(
           (plan) =>
               plan.isEnabled &&
