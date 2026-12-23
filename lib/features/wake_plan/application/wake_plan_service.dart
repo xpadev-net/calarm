@@ -1203,12 +1203,10 @@ class WakePlanService {
           .map((id) => occurrencesById[id]!)
           .toList(growable: false),
       unacknowledgedPlatformAlarmIds: unacknowledgedPlatformAlarmIds,
-      // Events the platform will deliver again still need their rows.
+      // Events the platform may deliver again still need their rows. An
+      // acknowledgement can fail without saying so, so keep every one read.
       pendingPlatformAlarmIds: {
-        ...unacknowledgedPlatformAlarmIds,
-        for (final event in events)
-          if (!acknowledgedEventIds.contains(event.eventId))
-            event.platformAlarmId,
+        for (final event in events) event.platformAlarmId,
       },
     );
   }
