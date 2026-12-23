@@ -32,6 +32,16 @@ class AlarmStore(context: Context) {
         return removeRaw(platformAlarmId)
     }
 
+    /**
+     * Removes a row that must not sound again, even if its generation cannot be
+     * retired: a stopped alarm left in place would keep ringing.
+     */
+    fun removeStopped(platformAlarmId: String) {
+        if (!remove(platformAlarmId) && !removeRaw(platformAlarmId)) {
+            Log.e(TAG, "Failed to remove a stopped native alarm: $platformAlarmId")
+        }
+    }
+
     internal fun removeRaw(platformAlarmId: String): Boolean =
         preferences.edit().remove(platformAlarmId).commit()
 

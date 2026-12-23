@@ -837,6 +837,31 @@ class AlarmReceiverTest {
     }
 
     @Test
+    fun `a ringing alarm with a conflicting authority still sounds and can be stopped`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val request = alarmRequest("android:plan:conflicting", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(AlarmStore(context).markRinging(request.platformAlarmId))
+        assertTrue(
+            ReservationAuthorityStore(context)
+                .recordRetired(listOf(request.copy(reservationId = "someone-else"))),
+        )
+        assertTrue(AlarmStore(context).all().isEmpty())
+        val activity = Robolectric.buildActivity(
+            AlarmStopActivity::class.java,
+            AlarmIntents.stopActivityIntent(context, request.platformAlarmId),
+        ).setup().get()
+        runSoundService()
+        assertTrue(shadowVibrator().isVibrating)
+
+        swipeToDismissHandle(
+            activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as LinearLayout,
+        ).performClick()
+
+        assertTrue(AlarmStore(context).ringing().isEmpty())
+    }
+
+    @Test
     fun `an abandoned ringing row is dropped instead of ringing again`() {
         val request = alarmRequest("android:plan:abandoned", vibrationEnabled = true)
         assertTrue(

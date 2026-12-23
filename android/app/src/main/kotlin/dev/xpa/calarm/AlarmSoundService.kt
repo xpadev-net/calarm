@@ -154,7 +154,7 @@ class AlarmSoundService : Service() {
                 (it.ringingSinceMillis ?: it.scheduledAtMillis) >= oldest
             }
             abandoned.forEach {
-                store.remove(it.platformAlarmId)
+                store.removeStopped(it.platformAlarmId)
                 context.getSystemService(NotificationManager::class.java)
                     .cancel(it.platformAlarmId.hashCode())
             }
