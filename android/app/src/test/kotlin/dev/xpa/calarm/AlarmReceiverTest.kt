@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Looper
 import android.os.Vibrator
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -15,6 +16,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -880,6 +882,40 @@ class AlarmReceiverTest {
         ).performClick()
 
         assertTrue(shadowVibrator().isCancelled)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `the stop screen falls silent when its alarm is cancelled`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val request = alarmRequest("android:plan:cancelled-under-screen", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(AlarmStore(context).markRinging(request.platformAlarmId))
+        Robolectric.buildActivity(
+            AlarmStopActivity::class.java,
+            AlarmIntents.stopActivityIntent(context, request.platformAlarmId),
+        ).setup()
+        assertTrue(shadowVibrator().isVibrating)
+
+        assertTrue(AlarmStore(context).remove(request.platformAlarmId))
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+
+        assertTrue(shadowVibrator().isCancelled)
+    }
+
+    @Test
+    fun `restore resumes the sound of an alarm that is still ringing`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val request = alarmRequest("android:plan:resume", vibrationEnabled = true)
+        assertTrue(AlarmStore(context).put(request))
+        assertTrue(AlarmStore(context).markRinging(request.platformAlarmId))
+
+        AlarmRestore.restoreForTest(context, context) {}
+
+        assertEquals(
+            AlarmSoundService::class.java.name,
+            Shadows.shadowOf(application).nextStartedService.component?.className,
+        )
     }
 
     @Test

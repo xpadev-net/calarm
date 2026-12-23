@@ -39,6 +39,17 @@ class AlarmStopActivity : Activity() {
         }
     }
 
+    // Nothing tells this screen that the app cancelled what it is ringing.
+    private val fallbackWatch = object : Runnable {
+        override fun run() {
+            if (AlarmStore(this@AlarmStopActivity).ringing().isEmpty()) {
+                fallbackPlayer.stop()
+            } else {
+                clockHandler.postDelayed(this, FALLBACK_WATCH_MILLIS)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) {
@@ -136,6 +147,7 @@ class AlarmStopActivity : Activity() {
 
     override fun onDestroy() {
         stopClockTick()
+        clockHandler.removeCallbacks(fallbackWatch)
         fallbackPlayer.stop()
         if (!isChangingConfigurations) {
             cleanupAlarm()
@@ -304,6 +316,8 @@ class AlarmStopActivity : Activity() {
     private fun ring() {
         if (AlarmSoundService.refresh(this)) return
         fallbackPlayer.play(vibrate = AlarmStore(this).ringing().any { it.vibrationEnabled })
+        clockHandler.removeCallbacks(fallbackWatch)
+        clockHandler.postDelayed(fallbackWatch, FALLBACK_WATCH_MILLIS)
     }
 
     private fun startClockTick() {
@@ -394,6 +408,7 @@ class AlarmStopActivity : Activity() {
         const val STATE_IS_RINGING = "is_ringing"
         const val STATE_PLATFORM_ALARM_ID = "platform_alarm_id"
         const val CLOCK_TICK_MILLIS = 60_000L
+        const val FALLBACK_WATCH_MILLIS = 1_000L
         const val SWIPE_DISMISS_THRESHOLD_FRACTION = 0.75f
         const val SWIPE_CONFIRM_ANIM_MILLIS = 120L
         const val SWIPE_CANCEL_ANIM_MILLIS = 150L

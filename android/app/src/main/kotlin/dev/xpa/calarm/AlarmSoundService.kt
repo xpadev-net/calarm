@@ -48,7 +48,8 @@ class AlarmSoundService : Service() {
     }
 
     private fun enterForeground(store: AlarmStore, request: AlarmRequest?) {
-        val id = request?.platformAlarmId?.hashCode() ?: IDLE_NOTIFICATION_ID
+        // startForeground rejects 0, which a hash code can be.
+        val id = request?.platformAlarmId?.hashCode()?.takeIf { it != 0 } ?: FALLBACK_NOTIFICATION_ID
         val notification = if (request != null) {
             AlarmNotifications.build(
                 this,
@@ -72,7 +73,7 @@ class AlarmSoundService : Service() {
 
     companion object {
         private const val TAG = "CalarmAlarmSound"
-        private const val IDLE_NOTIFICATION_ID = 1
+        private const val FALLBACK_NOTIFICATION_ID = 1
         internal const val MAX_RINGING_MILLIS = 60L * 60 * 1000
 
         private var startPending = false

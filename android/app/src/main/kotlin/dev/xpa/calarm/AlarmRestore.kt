@@ -94,6 +94,8 @@ object AlarmRestore {
                     }
                 }
             }
+            // Resumes an alarm whose sound service ended before it was stopped.
+            AlarmSoundService.refresh(storageContext)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
                 Log.w(
                     TAG,
