@@ -973,13 +973,59 @@ class WakePlanService {
       }
     }
 
+    await _pruneOccurrenceHistory(
+      inventory: inventoryPreparation.inventory,
+      pendingEventPlatformAlarmIds: eventReconciliation.pendingPlatformAlarmIds,
+      corruptWakePlanIds: {
+        ...persistedSnapshot.corruptPlanIds,
+        ...persistedSnapshot.corruptOccurrenceWakePlanIds,
+      },
+      now: now,
+    );
+
     return results;
+  }
+
+  /// Keeps the occurrence history, which every save reads, from growing without
+  /// bound. Without the whole inventory it is unknown what may still ring, so
+  /// nothing is removed.
+  Future<void> _pruneOccurrenceHistory({
+    required WakePlanNativeInventorySnapshot? inventory,
+    required Set<String> pendingEventPlatformAlarmIds,
+    required Set<String> corruptWakePlanIds,
+    required DateTime now,
+  }) async {
+    if (inventory == null || !inventory.isAuthoritative) {
+      return;
+    }
+    try {
+      await _store.pruneOccurrenceHistory(
+        now: now,
+        keepOccurrenceIds: {for (final row in inventory.rows) row.occurrenceId},
+        keepReservationIds: {
+          for (final row in inventory.rows) row.reservationId,
+        },
+        keepPlatformAlarmIds: {
+          for (final row in inventory.rows) row.platformAlarmId,
+          ...pendingEventPlatformAlarmIds,
+        },
+        keepWakePlanIds: corruptWakePlanIds,
+      );
+    } catch (error) {
+      // The next reconciliation tries again.
+      developer.log(
+        'WakePlanService: could not prune occurrence history: $error',
+        name: 'WakePlanService',
+        level: 900,
+      );
+    }
   }
 
   Future<
     ({
       List<AlarmOccurrence> occurrences,
       Set<String> unacknowledgedPlatformAlarmIds,
+      Set<String> pendingPlatformAlarmIds,
     })
   >
   _reconcileNativeAlarmEvents({
@@ -1157,6 +1203,11 @@ class WakePlanService {
           .map((id) => occurrencesById[id]!)
           .toList(growable: false),
       unacknowledgedPlatformAlarmIds: unacknowledgedPlatformAlarmIds,
+      // Events the platform may deliver again still need their rows. An
+      // acknowledgement can fail without saying so, so keep every one read.
+      pendingPlatformAlarmIds: {
+        for (final event in events) event.platformAlarmId,
+      },
     );
   }
 

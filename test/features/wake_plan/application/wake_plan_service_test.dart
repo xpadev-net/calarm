@@ -299,6 +299,43 @@ void main() {
     });
   });
 
+  group('WakePlanService occurrence history', () {
+    test('keeps what the platform still holds or will report', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final held = buildOccurrence(id: 'held');
+      final gateway = FakeNativeAlarmGateway()
+        ..inventoryRows.add(inventoryRow(held, platformAlarmId: 'native-held'))
+        // No row matches this event, so it stays unacknowledged.
+        ..pendingAlarmEvents.add(
+          NativeAlarmEvent(
+            eventId: 'dismiss-unmatched',
+            platformAlarmId: 'native-unmatched',
+            type: NativeAlarmEventType.dismissed,
+            timestamp: now.subtract(const Duration(minutes: 1)),
+          ),
+        );
+
+      await service(store: store, gateway: gateway).reconcileSchedules();
+
+      expect(store.prunes.single.occurrenceIds, {'held'});
+      expect(store.prunes.single.platformIds, {
+        'native-held',
+        'native-unmatched',
+      });
+    });
+
+    test('removes nothing without the native inventory', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway()
+        ..inventoryFailureReason =
+            NativeAlarmInventoryFailureReason.unavailable;
+
+      await service(store: store, gateway: gateway).reconcileSchedules();
+
+      expect(store.prunes, isEmpty);
+    });
+  });
+
   group('WakePlanService one-time plans', () {
     final nextMonth = CalendarDay(year: 2026, month: 8, day: 10);
 
@@ -8962,6 +8999,22 @@ class _LoggingWakePlanServiceStore implements WakePlanServiceStore {
         platformAlarmIds,
       ),
     );
+  }
+
+  final prunes = <({Set<String> occurrenceIds, Set<String> platformIds})>[];
+
+  @override
+  Future<void> pruneOccurrenceHistory({
+    required DateTime now,
+    required Set<String> keepOccurrenceIds,
+    required Set<String> keepReservationIds,
+    required Set<String> keepPlatformAlarmIds,
+    required Set<String> keepWakePlanIds,
+  }) async {
+    prunes.add((
+      occurrenceIds: keepOccurrenceIds,
+      platformIds: keepPlatformAlarmIds,
+    ));
   }
 
   @override
