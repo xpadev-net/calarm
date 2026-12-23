@@ -46,6 +46,10 @@
             android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="systemExempted" />
+        <service
+            android:name=".CoverageNoticeJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
             android:name=".AlarmReceiver"
             android:directBootAware="true"

@@ -14,13 +14,7 @@ object AlarmRestore {
         val appContext = serviceContext.applicationContext
         val alarmManager = appContext.getSystemService(AlarmManager::class.java)
         restoreInternal(storageContext, appContext) { request ->
-            alarmManager.setAlarmClock(
-                AlarmManager.AlarmClockInfo(
-                    request.scheduledAtMillis,
-                    AlarmIntents.showIntent(appContext, request.platformAlarmId),
-                ),
-                AlarmIntents.receiver(appContext, request.platformAlarmId),
-            )
+            armAlarmClock(appContext, alarmManager, request)
         }
     }
 
@@ -106,17 +100,28 @@ object AlarmRestore {
             }
             requests.asSequence()
                 .filter { it.state != AlarmState.RINGING && it.scheduledAtMillis > now }
+                // Nearest first, so that the alarm limit leaves out the furthest ones.
+                .sortedBy { it.scheduledAtMillis }
                 .forEach { request ->
                     try {
                         schedule(request)
                     } catch (error: RuntimeException) {
-                        Log.w(
-                            TAG,
-                            "Failed to re-arm a future native alarm during restore; keeping " +
-                                "the row for a later boot or permission-state retry: " +
-                                request.platformAlarmId,
-                            error,
-                        )
+                        if (error.isAlarmLimit()) {
+                            // Retired, so that the app registers it again as a new
+                            // generation instead of finding a row that never fires.
+                            Log.w(TAG, "Alarm limit reached: ${request.platformAlarmId}", error)
+                            if (!store.remove(request.platformAlarmId)) {
+                                Log.e(TAG, "Failed to retire an alarm beyond the limit.")
+                            }
+                        } else {
+                            Log.w(
+                                TAG,
+                                "Failed to re-arm a future native alarm during restore; " +
+                                    "keeping the row for a later boot or permission-state " +
+                                    "retry: ${request.platformAlarmId}",
+                                error,
+                            )
+                        }
                     }
                 }
         }

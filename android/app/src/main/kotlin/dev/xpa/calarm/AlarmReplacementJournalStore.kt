@@ -245,7 +245,7 @@ internal object AndroidAlarmReplacementRecovery {
         }
         try {
             if (winner.platformAlarmId != admittingPlatformAlarmId) {
-                arm(appContext, alarmManager, winner)
+                armAlarmClock(appContext, alarmManager, winner)
             }
             cancel(appContext, alarmManager, loser.platformAlarmId)
         } catch (error: RuntimeException) {
@@ -426,7 +426,7 @@ internal object AndroidAlarmReplacementRecovery {
                 request.platformAlarmId != admittingPlatformAlarmId
             ) {
                 try {
-                    arm(appContext, alarmManager, request)
+                    armAlarmClock(appContext, alarmManager, request)
                 } catch (error: RuntimeException) {
                     return AlarmReplacementRecoveryResult(
                         isSuccess = false,
@@ -542,20 +542,6 @@ internal object AndroidAlarmReplacementRecovery {
             )
         }
         return AlarmReplacementRecoveryResult(isSuccess = true)
-    }
-
-    private fun arm(
-        context: Context,
-        alarmManager: AlarmManager,
-        request: AlarmRequest,
-    ) {
-        alarmManager.setAlarmClock(
-            AlarmManager.AlarmClockInfo(
-                request.scheduledAtMillis,
-                AlarmIntents.showIntent(context, request.platformAlarmId),
-            ),
-            AlarmIntents.receiver(context, request.platformAlarmId),
-        )
     }
 
     private fun cancel(

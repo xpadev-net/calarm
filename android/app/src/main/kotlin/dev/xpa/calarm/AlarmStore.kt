@@ -24,12 +24,13 @@ class AlarmStore(context: Context) {
             .commit()
     }
 
-    fun remove(platformAlarmId: String): Boolean {
+    fun remove(platformAlarmId: String): Boolean = AndroidAlarmMutationTransaction.run {
         val request = get(platformAlarmId)
         if (request != null && !ReservationAuthorityStore(storageContext).recordRetired(listOf(request))) {
-            return false
+            false
+        } else {
+            removeRaw(platformAlarmId)
         }
-        return removeRaw(platformAlarmId)
     }
 
     /**
@@ -37,8 +38,10 @@ class AlarmStore(context: Context) {
      * retired: a stopped alarm left in place would keep ringing.
      */
     fun removeStopped(platformAlarmId: String) {
-        if (!remove(platformAlarmId) && !removeRaw(platformAlarmId)) {
-            Log.e(TAG, "Failed to remove a stopped native alarm: $platformAlarmId")
+        AndroidAlarmMutationTransaction.run {
+            if (!remove(platformAlarmId) && !removeRaw(platformAlarmId)) {
+                Log.e(TAG, "Failed to remove a stopped native alarm: $platformAlarmId")
+            }
         }
     }
 

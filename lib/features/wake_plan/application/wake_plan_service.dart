@@ -102,8 +102,8 @@ class WakePlanService {
   final DeviceTimeZoneId _deviceTimeZoneId;
   final int _rollingScheduleDays;
 
-  /// Set where reservations are made far ahead for an app that may stay closed
-  /// (iOS). The user is then told this long before they run out, and alarms
+  /// Set where reservations are made far ahead for an app that may stay closed.
+  /// The user is then told this long before they run out, and alarms
   /// beyond the OS count limit are left for later instead of failing the plan.
   final Duration? _coverageNoticeLead;
 

@@ -1,9 +1,12 @@
 import 'package:calarm/app.dart';
 import 'package:calarm/core/bootstrap/app_bootstrap.dart';
 import 'package:calarm/core/platform/fake_native_alarm_gateway.dart';
+import 'package:calarm/core/time/time.dart';
 import 'package:calarm/features/alarm_ringing/presentation/alarm_ringing_placeholder.dart';
+import 'package:calarm/features/wake_plan/application/holiday_set_provider.dart';
 import 'package:calarm/features/wake_plan/application/wake_plan_service_providers.dart';
 import 'package:calarm/features/wake_plan/data/wake_plan_data.dart';
+import 'package:calarm/features/wake_plan/domain/wake_plan_domain.dart';
 import 'package:calarm/features/week_calendar/presentation/week_calendar_placeholder.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -72,6 +75,51 @@ void main() {
     expect(
       await container.read(weekCalendarWakePlanServiceProvider.future),
       same(service),
+    );
+  });
+
+  test('reserves four weeks and notifies before they run out', () async {
+    final database = WakePlanDatabase(NativeDatabase.memory());
+    final repository = WakePlanRepository(database);
+    final gateway = FakeNativeAlarmGateway();
+    final now = DateTime(2026, 7, 6, 5);
+    final container = ProviderContainer(
+      overrides: [
+        appWakePlanRepositoryProvider.overrideWith((ref) async => repository),
+        appNativeAlarmGatewayProvider.overrideWithValue(gateway),
+        wakePlanClockProvider.overrideWithValue(() => now),
+        deviceTimeZoneIdProvider.overrideWithValue(() async => null),
+        activeHolidaySetProvider.overrideWith((ref) => Stream.value(const {})),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await database.close();
+    });
+    final service = await container.read(wakePlanServiceProvider.future);
+
+    await service.createPlan(
+      WakePlan(
+        id: 'plan',
+        title: 'Weekly',
+        targetTime: TimeOfDayMinutes.fromHourMinute(hour: 7, minute: 0),
+        startOffset: const Duration(minutes: 15),
+        interval: const Duration(minutes: 5),
+        repeatRule: RepeatRule.weekly({Weekday.monday}),
+        isEnabled: true,
+        status: WakePlanStatus.scheduled,
+        soundId: 'default',
+        vibrationEnabled: true,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+
+    // Four Mondays of four alarms each.
+    expect(gateway.inventoryRows, hasLength(16));
+    expect(
+      gateway.coverageNotices.last,
+      DateTime(2026, 7, 27, 7).subtract(const Duration(days: 3)),
     );
   });
 

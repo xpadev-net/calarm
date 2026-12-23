@@ -55,7 +55,7 @@ class FakeNativeAlarmGateway implements NativeAlarmGateway {
   final List<String> acknowledgedAlarmEventIds = <String>[];
   NativeAlarmInventoryFailureReason? inventoryFailureReason;
 
-  /// Mimics the iOS alarm count limit: a sooner alarm displaces the latest one.
+  /// Mimics the OS alarm count limit: a sooner alarm displaces the latest one.
   int? alarmLimit;
 
   final List<DateTime?> coverageNotices = <DateTime?>[];

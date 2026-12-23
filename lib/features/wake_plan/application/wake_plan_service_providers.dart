@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/bootstrap/app_bootstrap.dart';
@@ -21,12 +20,11 @@ final wakePlanMutationCoordinatorProvider =
     });
 
 final wakePlanServiceProvider = FutureProvider<WakePlanService>((ref) async {
-  // AlarmKit cannot top itself up while the app is closed, so iOS reserves
-  // further ahead and warns before that runs out.
-  final isIos = defaultTargetPlatform == TargetPlatform.iOS;
+  // Reservations are not topped up while the app is closed, so they reach four
+  // weeks ahead and the user is warned before they run out.
   return WakePlanService(
-    rollingScheduleDays: isIos ? 28 : 7,
-    coverageNoticeLead: isIos ? const Duration(days: 3) : null,
+    rollingScheduleDays: 28,
+    coverageNoticeLead: const Duration(days: 3),
     repository: await ref.watch(appWakePlanRepositoryProvider.future),
     nativeAlarmGateway: ref.watch(appNativeAlarmGatewayProvider),
     clock: ref.watch(wakePlanClockProvider),
