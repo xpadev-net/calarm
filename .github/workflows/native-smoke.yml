@@ -258,6 +258,8 @@ jobs:
             exit 0
           fi
 
+          # platform-tools is not on PATH on the hosted runner, so adb has to be added here.
+          export PATH="${sdk_root}/platform-tools:${PATH}"
           sdkmanager="${sdk_root}/cmdline-tools/latest/bin/sdkmanager"
           avdmanager="${sdk_root}/cmdline-tools/latest/bin/avdmanager"
           emulator="${sdk_root}/emulator/emulator"
