@@ -26,6 +26,7 @@ class WakePlan {
     required DateTime createdAt,
     required DateTime updatedAt,
     bool skipHolidays = false,
+    String? timeZoneId,
   }) {
     _validateId(id, 'id');
     _validateTitle(title);
@@ -56,6 +57,7 @@ class WakePlan {
       vibrationEnabled: vibrationEnabled,
       createdAt: createdAt,
       updatedAt: updatedAt,
+      timeZoneId: timeZoneId,
     );
   }
 
@@ -73,6 +75,7 @@ class WakePlan {
     required this.vibrationEnabled,
     required this.createdAt,
     required this.updatedAt,
+    required this.timeZoneId,
   });
 
   final String id;
@@ -89,8 +92,29 @@ class WakePlan {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// IANA zone in which this plan's days and times are read. A plan keeps it
+  /// for life, so its alarms keep their instants when the device zone changes.
+  /// Null means the device's current zone.
+  final String? timeZoneId;
+
   bool get isDeleted => status == WakePlanStatus.deleted;
 
+  /// The instant at which [wallClock] occurs for this plan. Use this, not
+  /// [targetAt] or [startAt], to schedule or to compare with the current time.
+  DateTime instantOf(DateMinute wallClock) {
+    return instantInZone(wallClock, timeZoneId);
+  }
+
+  /// The day and time this plan's zone shows at [instant].
+  DateMinute wallClockAt(DateTime instant) {
+    return dateMinuteInZone(instant, timeZoneId);
+  }
+
+  DateTime targetInstant(CalendarDay day) {
+    return instantOf(DateMinute(day: day, time: targetTime));
+  }
+
+  /// The target wall-clock time on [day], for display.
   DateTime targetAt(CalendarDay day) {
     return day.at(targetTime);
   }
@@ -130,6 +154,7 @@ class WakePlan {
     bool? vibrationEnabled,
     DateTime? createdAt,
     DateTime? updatedAt,
+    String? timeZoneId,
   }) {
     return WakePlan(
       id: id ?? this.id,
@@ -145,6 +170,7 @@ class WakePlan {
       vibrationEnabled: vibrationEnabled ?? this.vibrationEnabled,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      timeZoneId: timeZoneId ?? this.timeZoneId,
     );
   }
 }

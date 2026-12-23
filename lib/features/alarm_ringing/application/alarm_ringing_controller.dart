@@ -31,7 +31,7 @@ class AlarmRingingController {
 
     for (final plan in plans) {
       final occurrences = await store.fetchOccurrencesForPlan(plan.id);
-      final active = _selectActiveOccurrence(occurrences, now);
+      final active = _selectActiveOccurrence(occurrences, now, plan.timeZoneId);
       if (active == null) {
         continue;
       }
@@ -50,6 +50,8 @@ class AlarmRingingController {
       return _compareCurrentOccurrences(
         left.currentOccurrence,
         right.currentOccurrence,
+        leftTimeZoneId: left.wakePlan.timeZoneId,
+        rightTimeZoneId: right.wakePlan.timeZoneId,
       );
     });
     return snapshots.firstOrNull;
@@ -76,7 +78,12 @@ class AlarmRingingController {
     }
 
     final now = _clock();
-    if (!_isDismissibleCurrentOccurrence(occurrence, now)) {
+    final plans = await store.fetchWakePlans(now: now);
+    final timeZoneId = plans
+        .where((plan) => plan.id == occurrence.wakePlanId)
+        .firstOrNull
+        ?.timeZoneId;
+    if (!_isDismissibleCurrentOccurrence(occurrence, now, timeZoneId)) {
       return AlarmDismissResult.notRinging;
     }
 
@@ -188,27 +195,36 @@ class AlarmRingingController {
   bool _isDismissibleCurrentOccurrence(
     AlarmOccurrence occurrence,
     DateTime now,
+    String? timeZoneId,
   ) {
     if (occurrence.status == AlarmOccurrenceStatus.ringing) {
-      return _isWithinCurrentDueWindow(occurrence, now);
+      return _isWithinCurrentDueWindow(occurrence, now, timeZoneId);
     }
     return occurrence.status == AlarmOccurrenceStatus.scheduled &&
-        _isWithinCurrentDueWindow(occurrence, now);
+        _isWithinCurrentDueWindow(occurrence, now, timeZoneId);
   }
 
   AlarmOccurrence? _selectActiveOccurrence(
     List<AlarmOccurrence> occurrences,
     DateTime now,
+    String? timeZoneId,
   ) {
+    int compare(AlarmOccurrence left, AlarmOccurrence right) =>
+        _compareCurrentOccurrences(
+          left,
+          right,
+          leftTimeZoneId: timeZoneId,
+          rightTimeZoneId: timeZoneId,
+        );
     final ringing = occurrences
         .where(
           (occurrence) =>
               occurrence.status == AlarmOccurrenceStatus.ringing &&
-              _isWithinCurrentDueWindow(occurrence, now),
+              _isWithinCurrentDueWindow(occurrence, now, timeZoneId),
         )
         .toList(growable: false);
     if (ringing.isNotEmpty) {
-      ringing.sort(_compareCurrentOccurrences);
+      ringing.sort(compare);
       return ringing.first;
     }
 
@@ -216,13 +232,13 @@ class AlarmRingingController {
         .where(
           (occurrence) =>
               occurrence.status == AlarmOccurrenceStatus.scheduled &&
-              _isWithinCurrentDueWindow(occurrence, now),
+              _isWithinCurrentDueWindow(occurrence, now, timeZoneId),
         )
         .toList(growable: false);
     if (dueScheduled.isEmpty) {
       return null;
     }
-    dueScheduled.sort(_compareCurrentOccurrences);
+    dueScheduled.sort(compare);
     return dueScheduled.first;
   }
 
@@ -230,21 +246,30 @@ class AlarmRingingController {
     return occurrence.status == AlarmOccurrenceStatus.ringing ? 0 : 1;
   }
 
-  bool _isWithinCurrentDueWindow(AlarmOccurrence occurrence, DateTime now) {
-    final activeAt = occurrence.status == AlarmOccurrenceStatus.ringing
-        ? occurrence.firedAt!
-        : occurrence.scheduledAt.toDateTime();
+  bool _isWithinCurrentDueWindow(
+    AlarmOccurrence occurrence,
+    DateTime now,
+    String? timeZoneId,
+  ) {
+    final activeAt = _activeAt(occurrence, timeZoneId);
     return !activeAt.isAfter(now) &&
         !activeAt.isBefore(now.subtract(currentAlarmDueWindow));
   }
 
-  int _compareCurrentOccurrences(AlarmOccurrence left, AlarmOccurrence right) {
-    final leftActiveAt = left.status == AlarmOccurrenceStatus.ringing
-        ? left.firedAt!
-        : left.scheduledAt.toDateTime();
-    final rightActiveAt = right.status == AlarmOccurrenceStatus.ringing
-        ? right.firedAt!
-        : right.scheduledAt.toDateTime();
+  DateTime _activeAt(AlarmOccurrence occurrence, String? timeZoneId) {
+    return occurrence.status == AlarmOccurrenceStatus.ringing
+        ? occurrence.firedAt!
+        : instantInZone(occurrence.scheduledAt, timeZoneId);
+  }
+
+  int _compareCurrentOccurrences(
+    AlarmOccurrence left,
+    AlarmOccurrence right, {
+    required String? leftTimeZoneId,
+    required String? rightTimeZoneId,
+  }) {
+    final leftActiveAt = _activeAt(left, leftTimeZoneId);
+    final rightActiveAt = _activeAt(right, rightTimeZoneId);
     final activeComparison = rightActiveAt.compareTo(leftActiveAt);
     return activeComparison != 0
         ? activeComparison

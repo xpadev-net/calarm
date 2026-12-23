@@ -50,7 +50,7 @@ class OccurrencePlanner {
       previewOccurrences.addAll(wakeInstance.occurrences);
       schedulingCandidates.addAll(
         wakeInstance.occurrences.where((occurrence) {
-          return !occurrence.scheduledAt.toDateTime().isBefore(now);
+          return !wakePlan.instantOf(occurrence.scheduledAt).isBefore(now);
         }),
       );
     }
@@ -73,7 +73,7 @@ class OccurrencePlanner {
         wakeInstances.add(wakeInstance);
         schedulingCandidates.addAll(
           wakeInstance.occurrences.where((occurrence) {
-            return !occurrence.scheduledAt.toDateTime().isBefore(now);
+            return !wakePlan.instantOf(occurrence.scheduledAt).isBefore(now);
           }),
         );
       }
@@ -92,7 +92,7 @@ class OccurrencePlanner {
       previewOccurrences.addAll(movedInstance.occurrences);
       schedulingCandidates.addAll(
         movedInstance.occurrences.where((occurrence) {
-          return !occurrence.scheduledAt.toDateTime().isBefore(now);
+          return !wakePlan.instantOf(occurrence.scheduledAt).isBefore(now);
         }),
       );
     }
@@ -110,10 +110,14 @@ class OccurrencePlanner {
     TimeOfDayMinutes? overrideTargetTime,
   }) {
     final targetTime = overrideTargetTime ?? wakePlan.targetTime;
-    final targetAt = DateMinute.fromDateTime(day.at(targetTime));
-    final startsAt = DateMinute.fromDateTime(
+    // A target skipped by a time zone transition moves to the time that
+    // replaces it.
+    final targetAt = wakePlan.wallClockAt(
+      wakePlan.instantOf(DateMinute(day: day, time: targetTime)),
+    );
+    final startsAt = wakePlan.wallClockAt(
       targetStartAt(
-        targetAt: targetAt.toDateTime(),
+        targetAt: wakePlan.instantOf(targetAt),
         startOffset: wakePlan.startOffset,
       ),
     );
@@ -125,6 +129,12 @@ class OccurrencePlanner {
       scheduledAt.compareTo(targetAt) < 0;
       scheduledAt = scheduledAt.addMinutes(intervalMinutes)
     ) {
+      // Wall-clock times skipped by a transition never happen. Keeping them
+      // would shift them past the following ones, possibly past the target.
+      if (wakePlan.wallClockAt(wakePlan.instantOf(scheduledAt)) !=
+          scheduledAt) {
+        continue;
+      }
       occurrences.add(
         AlarmOccurrenceDraft(wakePlanId: wakePlan.id, scheduledAt: scheduledAt),
       );
@@ -160,7 +170,7 @@ class OccurrencePlanner {
       final day = startDay.addDays(offset);
       if (_occursOn(wakePlan, day, holidays) &&
           !exceptionsByOriginalDay.containsKey(day) &&
-          !wakePlan.targetAt(day).isBefore(now)) {
+          !wakePlan.targetInstant(day).isBefore(now)) {
         return day;
       }
     }

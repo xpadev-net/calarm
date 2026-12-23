@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:math';
 
+import '../../../core/platform/device_time_zone.dart';
 import '../../../core/platform/native_alarm_gateway.dart';
 import '../../../core/time/time.dart';
 import '../data/wake_plan_data.dart';
@@ -21,6 +22,8 @@ typedef HolidaysSnapshot = Set<CalendarDay> Function();
 
 Set<CalendarDay> _noHolidays() => const {};
 
+Future<String?> _noDeviceTimeZoneId() async => null;
+
 class WakePlanService {
   /// A delivered alarm remains actionable for this long. After the window it
   /// is recorded as missed instead of being reactivated as ringing.
@@ -32,6 +35,7 @@ class WakePlanService {
     OccurrencePlanner occurrencePlanner = const OccurrencePlanner(),
     WakePlanClock? clock,
     HolidaysSnapshot? holidaysSnapshot,
+    DeviceTimeZoneId? deviceTimeZoneId,
     int rollingScheduleDays = 7,
     required WakePlanMutationCoordinator coordinator,
   }) : this._(
@@ -41,6 +45,7 @@ class WakePlanService {
          occurrencePlanner: occurrencePlanner,
          clock: clock ?? DateTime.now,
          holidaysSnapshot: holidaysSnapshot ?? _noHolidays,
+         deviceTimeZoneId: deviceTimeZoneId ?? _noDeviceTimeZoneId,
          rollingScheduleDays: rollingScheduleDays,
        );
 
@@ -50,6 +55,7 @@ class WakePlanService {
     OccurrencePlanner occurrencePlanner = const OccurrencePlanner(),
     WakePlanClock? clock,
     HolidaysSnapshot? holidaysSnapshot,
+    DeviceTimeZoneId? deviceTimeZoneId,
     int rollingScheduleDays = 7,
     required WakePlanMutationCoordinator coordinator,
   }) : this._(
@@ -59,6 +65,7 @@ class WakePlanService {
          occurrencePlanner: occurrencePlanner,
          clock: clock ?? DateTime.now,
          holidaysSnapshot: holidaysSnapshot ?? _noHolidays,
+         deviceTimeZoneId: deviceTimeZoneId ?? _noDeviceTimeZoneId,
          rollingScheduleDays: rollingScheduleDays,
        );
 
@@ -69,6 +76,7 @@ class WakePlanService {
     required this._occurrencePlanner,
     required this._clock,
     required this._holidaysSnapshot,
+    required this._deviceTimeZoneId,
     required int rollingScheduleDays,
   }) : _rollingScheduleDays = rollingScheduleDays {
     if (rollingScheduleDays <= 0) {
@@ -86,6 +94,7 @@ class WakePlanService {
   final OccurrencePlanner _occurrencePlanner;
   final WakePlanClock _clock;
   final HolidaysSnapshot _holidaysSnapshot;
+  final DeviceTimeZoneId _deviceTimeZoneId;
   final int _rollingScheduleDays;
   Future<List<WakePlanSchedulingResult>>? _reconciliation;
   bool _reconciliationPending = false;
@@ -593,7 +602,10 @@ class WakePlanService {
 
   Future<WakePlanSchedulingResult> _createPlan(WakePlan plan) async {
     final now = _clock();
-    final persistedPlan = plan.copyWith(updatedAt: now);
+    final persistedPlan = plan.copyWith(
+      updatedAt: now,
+      timeZoneId: plan.timeZoneId ?? await _newPlanTimeZoneId(),
+    );
     await _store.saveWakePlan(persistedPlan);
     final existingOccurrences = await _store.fetchOccurrencesForPlan(plan.id);
 
@@ -603,6 +615,11 @@ class WakePlanService {
       changeState: WakePlanChangeState.committed,
       existingOccurrences: existingOccurrences,
     );
+  }
+
+  Future<String?> _newPlanTimeZoneId() async {
+    final id = await _deviceTimeZoneId();
+    return id != null && isKnownTimeZoneId(id) ? id : null;
   }
 
   Future<List<WakePlanSchedulingResult>> reconcileSchedules() {
@@ -1139,8 +1156,11 @@ class WakePlanService {
             AlarmOccurrenceStatus.unknownPersisted => true,
             _ => false,
           };
-      final isFuture = occurrence.scheduledAt.toDateTime().isAfter(now);
       final owningPlan = plansById[occurrence.wakePlanId];
+      final isFuture = instantInZone(
+        occurrence.scheduledAt,
+        owningPlan?.timeZoneId,
+      ).isAfter(now);
       final hasPastEditRetirementSignature =
           owningPlan != null &&
           _hasPastEditRetirementSignature(
@@ -1344,12 +1364,15 @@ class WakePlanService {
         continue;
       }
       final row = activeRowsByOccurrence.remove(occurrence.id);
-      final isFuture = occurrence.scheduledAt.toDateTime().isAfter(now);
+      final owningPlan = plansById[occurrence.wakePlanId];
+      final isFuture = instantInZone(
+        occurrence.scheduledAt,
+        owningPlan?.timeZoneId,
+      ).isAfter(now);
       final isActivePlan = activePlanIds.contains(occurrence.wakePlanId);
       final isCanonicalDesired =
           desiredById[occurrence.id]?.wakePlanId == occurrence.wakePlanId;
       AlarmOccurrence reconciled = occurrence;
-      final owningPlan = plansById[occurrence.wakePlanId];
       final hasPastEditRetirementSignature =
           !isFuture &&
           !isCanonicalDesired &&
@@ -1465,7 +1488,10 @@ class WakePlanService {
             // registering a future one again needs the next generation.
             reservationGeneration:
                 occurrence.platformAlarmId != null &&
-                    occurrence.scheduledAt.toDateTime().isAfter(now)
+                    instantInZone(
+                      occurrence.scheduledAt,
+                      owningPlan?.timeZoneId,
+                    ).isAfter(now)
                 ? occurrence.reservationGeneration + 1
                 : occurrence.reservationGeneration,
             updatedAt: now,
@@ -1739,7 +1765,10 @@ class WakePlanService {
   }) async {
     final now = _clock();
     final previousPlan = await _store.fetchWakePlan(plan.id);
-    final pendingPlan = plan.copyWith(updatedAt: now);
+    final pendingPlan = plan.copyWith(
+      updatedAt: now,
+      timeZoneId: previousPlan?.timeZoneId,
+    );
     await _store.saveWakePlan(pendingPlan);
     final droppedExceptions = await _resolveEditedExceptions(
       wakePlanId: pendingPlan.id,
@@ -1761,6 +1790,7 @@ class WakePlanService {
 
     final cancelResult = await _cancelFutureReservedOccurrences(
       wakePlanId: pendingPlan.id,
+      timeZoneId: pendingPlan.timeZoneId,
       now: now,
       usePlanCancel: false,
     );
@@ -1922,6 +1952,7 @@ class WakePlanService {
     final previousPlan = await _store.fetchWakePlan(wakePlanId);
     final cancelResult = await _cancelFutureReservedOccurrences(
       wakePlanId: wakePlanId,
+      timeZoneId: previousPlan?.timeZoneId,
       now: now,
       usePlanCancel: true,
     );
@@ -2325,6 +2356,7 @@ class WakePlanService {
     for (final desired in occurrenceBundle.occurrences) {
       final existing = existingById[desired.id];
       if (_preservesAuthoritativeSuppression(
+        plan: plan,
         existing: existing,
         desired: desired,
         now: now,
@@ -2333,6 +2365,7 @@ class WakePlanService {
         continue;
       }
       if (_hasUsableCreateReservation(
+        plan: plan,
         existing: existing,
         desired: desired,
         now: now,
@@ -2476,6 +2509,7 @@ class WakePlanService {
   }
 
   bool _hasUsableCreateReservation({
+    required WakePlan plan,
     required AlarmOccurrence? existing,
     required AlarmOccurrence desired,
     required DateTime now,
@@ -2487,7 +2521,7 @@ class WakePlanService {
             existing.status == AlarmOccurrenceStatus.ringing) &&
         existing.hasNativeReservation &&
         (existing.status == AlarmOccurrenceStatus.ringing ||
-            !existing.scheduledAt.toDateTime().isBefore(now));
+            !plan.instantOf(existing.scheduledAt).isBefore(now));
   }
 
   Future<WakePlanSchedulingResult> _reconcilePlan({
@@ -2498,12 +2532,14 @@ class WakePlanService {
     Set<String>? scheduleCandidateIds,
   }) async {
     final pendingEnableReconciliation = await _reconcilePendingEnables(
+      plan: plan,
       occurrences:
           persistedOccurrences ?? await _store.fetchOccurrencesForPlan(plan.id),
       now: now,
       inventory: inventory,
     );
     final pendingDisableReconciliation = await _reconcilePendingDisables(
+      plan: plan,
       occurrences: pendingEnableReconciliation.occurrences,
       now: now,
       inventory: inventory,
@@ -2539,13 +2575,14 @@ class WakePlanService {
         .map((desired) {
           final existing = existingById[desired.id];
           if (_preservesAuthoritativeSuppression(
+            plan: plan,
             existing: existing,
             desired: desired,
             now: now,
           )) {
             return null;
           }
-          if (_hasValidNativeReservation(existing, desired, now)) {
+          if (_hasValidNativeReservation(plan, existing, desired, now)) {
             return null;
           }
           if (scheduleCandidateIds != null &&
@@ -2693,8 +2730,12 @@ class WakePlanService {
     );
   }
 
-  bool _isEligibleRecoveryMarker(AlarmOccurrence occurrence, DateTime now) {
-    if (!occurrence.scheduledAt.toDateTime().isAfter(now)) {
+  bool _isEligibleRecoveryMarker(
+    WakePlan plan,
+    AlarmOccurrence occurrence,
+    DateTime now,
+  ) {
+    if (!plan.instantOf(occurrence.scheduledAt).isAfter(now)) {
       return false;
     }
     return occurrence.status == AlarmOccurrenceStatus.userDisablePending ||
@@ -2734,7 +2775,7 @@ class WakePlanService {
     );
     return {
       for (final occurrence in persistedOccurrences)
-        if (_isEligibleRecoveryMarker(occurrence, now)) occurrence.id,
+        if (_isEligibleRecoveryMarker(plan, occurrence, now)) occurrence.id,
       for (final id in desiredIds)
         if (isUnregistered(persistedById[id]?.status) ||
             (includesMissing && persistedById[id] == null))
@@ -2748,7 +2789,9 @@ class WakePlanService {
   }) async {
     final bundle = await _buildOccurrenceBundle(plan: plan, now: now);
     return bundle.occurrences
-        .where((occurrence) => occurrence.scheduledAt.toDateTime().isAfter(now))
+        .where(
+          (occurrence) => plan.instantOf(occurrence.scheduledAt).isAfter(now),
+        )
         .map((occurrence) => occurrence.id)
         .toSet();
   }
@@ -2758,7 +2801,7 @@ class WakePlanService {
     required WakePlan plan,
     required List<WakePlanOccurrenceException> exceptions,
   }) {
-    final scheduledAt = occurrence.scheduledAt.toDateTime();
+    final scheduledAt = plan.instantOf(occurrence.scheduledAt);
     for (final targetDay in [
       occurrence.scheduledAt.day,
       occurrence.scheduledAt.day.addDays(1),
@@ -2772,7 +2815,9 @@ class WakePlanService {
             exception.movedToTargetTime ?? plan.targetTime,
       ];
       for (final targetTime in targetTimes) {
-        final targetAt = targetDay.at(targetTime);
+        final targetAt = plan.instantOf(
+          DateMinute(day: targetDay, time: targetTime),
+        );
         final startAt = targetStartAt(
           targetAt: targetAt,
           startOffset: plan.startOffset,
@@ -2812,6 +2857,7 @@ class WakePlanService {
   }
 
   bool _hasValidNativeReservation(
+    WakePlan plan,
     AlarmOccurrence? existing,
     AlarmOccurrence desired,
     DateTime now,
@@ -2825,10 +2871,11 @@ class WakePlanService {
 
     return existing.scheduledAt == desired.scheduledAt &&
         (existing.status == AlarmOccurrenceStatus.ringing ||
-            !existing.scheduledAt.toDateTime().isBefore(now));
+            !plan.instantOf(existing.scheduledAt).isBefore(now));
   }
 
   bool _preservesAuthoritativeSuppression({
+    required WakePlan plan,
     required AlarmOccurrence? existing,
     required AlarmOccurrence desired,
     required DateTime now,
@@ -2836,13 +2883,14 @@ class WakePlanService {
     if (existing == null) {
       return false;
     }
+    final existingAt = plan.instantOf(existing.scheduledAt);
     final preservesStatus = switch (existing.status) {
       AlarmOccurrenceStatus.userDisabled => !existing.hasNativeReservation,
       AlarmOccurrenceStatus.userDisablePending => true,
       AlarmOccurrenceStatus.userEnablePending => true,
       AlarmOccurrenceStatus.unknownPersisted => true,
-      AlarmOccurrenceStatus.dismissed || AlarmOccurrenceStatus.missed =>
-        !existing.scheduledAt.toDateTime().isAfter(now),
+      AlarmOccurrenceStatus.dismissed ||
+      AlarmOccurrenceStatus.missed => !existingAt.isAfter(now),
       _ => false,
     };
     return preservesStatus &&
@@ -2850,10 +2898,11 @@ class WakePlanService {
         existing.scheduledAt == desired.scheduledAt &&
         (existing.status == AlarmOccurrenceStatus.dismissed ||
             existing.status == AlarmOccurrenceStatus.missed ||
-            !existing.scheduledAt.toDateTime().isBefore(now));
+            !existingAt.isBefore(now));
   }
 
   Future<WakePlanPendingEnableReconciliation> _reconcilePendingEnables({
+    required WakePlan plan,
     required List<AlarmOccurrence> occurrences,
     required DateTime now,
     required WakePlanNativeInventorySnapshot? inventory,
@@ -2862,7 +2911,7 @@ class WakePlanService {
     var hasUnresolved = false;
     for (final occurrence in occurrences) {
       if (occurrence.status != AlarmOccurrenceStatus.userEnablePending ||
-          !occurrence.scheduledAt.toDateTime().isAfter(now)) {
+          !plan.instantOf(occurrence.scheduledAt).isAfter(now)) {
         reconciled.add(occurrence);
         continue;
       }
@@ -2920,6 +2969,7 @@ class WakePlanService {
   }
 
   Future<WakePlanPendingDisableReconciliation> _reconcilePendingDisables({
+    required WakePlan plan,
     required List<AlarmOccurrence> occurrences,
     required DateTime now,
     required WakePlanNativeInventorySnapshot? inventory,
@@ -2928,7 +2978,7 @@ class WakePlanService {
     var hasUnresolved = false;
     for (final occurrence in occurrences) {
       if (occurrence.status != AlarmOccurrenceStatus.userDisablePending ||
-          !occurrence.scheduledAt.toDateTime().isAfter(now)) {
+          !plan.instantOf(occurrence.scheduledAt).isAfter(now)) {
         reconciled.add(occurrence);
         continue;
       }
@@ -3103,7 +3153,7 @@ class WakePlanService {
     required DateTime now,
   }) async {
     final exceptions = await _store.fetchExceptionsForPlan(plan.id);
-    final today = CalendarDay.fromDateTime(now);
+    final today = plan.wallClockAt(now).day;
     var startDay = today;
     var endExclusive = today.addDays(_rollingScheduleDays);
     // The rolling horizon only works for plans that are replenished later. A
@@ -3132,7 +3182,7 @@ class WakePlanService {
     for (final instance in occurrencePlan.wakeInstances) {
       final uniqueDrafts = instance.occurrences
           .where((draft) {
-            if (!draft.scheduledAt.toDateTime().isAfter(now)) {
+            if (!plan.instantOf(draft.scheduledAt).isAfter(now)) {
               return false;
             }
             return seenScheduleTimes.add(draft.scheduledAt);
@@ -3165,8 +3215,8 @@ class WakePlanService {
         NativeAlarmScheduleRequest(
           occurrenceId: occurrence.id,
           wakePlanId: occurrence.wakePlanId,
-          scheduledAt: occurrence.scheduledAt.toDateTime(),
-          targetAt: targetAt.toDateTime(),
+          scheduledAt: plan.instantOf(occurrence.scheduledAt),
+          targetAt: plan.instantOf(targetAt),
           indexInPlan: index,
           totalInPlan: createdOccurrences.length,
           soundId: plan.soundId,
@@ -3295,13 +3345,17 @@ class WakePlanService {
 
   Future<WakePlanCancelFutureResult> _cancelFutureReservedOccurrences({
     required String wakePlanId,
+    required String? timeZoneId,
     required DateTime now,
     required bool usePlanCancel,
   }) async {
     final reserved = await _store.fetchReservedOccurrencesForPlan(wakePlanId);
     final futureReserved = reserved
         .where((occurrence) {
-          return !occurrence.scheduledAt.toDateTime().isBefore(now);
+          return !instantInZone(
+            occurrence.scheduledAt,
+            timeZoneId,
+          ).isBefore(now);
         })
         .toList(growable: false);
     final inventory = futureReserved.isEmpty
@@ -3358,7 +3412,7 @@ class WakePlanService {
           (occurrence.status == AlarmOccurrenceStatus.unknownPersisted ||
               occurrence.status == AlarmOccurrenceStatus.userDisablePending ||
               occurrence.status == AlarmOccurrenceStatus.userEnablePending) &&
-          !occurrence.scheduledAt.toDateTime().isBefore(now) &&
+          !instantInZone(occurrence.scheduledAt, timeZoneId).isBefore(now) &&
           !cancellableIds.contains(occurrence.id);
       if (!needsConservativeCancellation) {
         continue;
@@ -3892,7 +3946,7 @@ class WakePlanService {
     for (final occurrence in occurrences) {
       final canonical =
           canonicalById[occurrence.id] ??
-          canonicalByScheduledAt[occurrence.scheduledAt.toDateTime()];
+          canonicalByScheduledAt[plan.instantOf(occurrence.scheduledAt)];
       if (canonical == null) {
         return null;
       }
@@ -3900,7 +3954,7 @@ class WakePlanService {
         NativeAlarmScheduleRequest(
           occurrenceId: occurrence.id,
           wakePlanId: occurrence.wakePlanId,
-          scheduledAt: occurrence.scheduledAt.toDateTime(),
+          scheduledAt: plan.instantOf(occurrence.scheduledAt),
           targetAt: canonical.targetAt,
           indexInPlan: canonical.indexInPlan,
           totalInPlan: canonical.totalInPlan,
@@ -3987,7 +4041,7 @@ CalendarDay? nextWakePlanTargetDay({
   final exceptionsByOriginalDay = {
     for (final exception in exceptions) exception.originalDay: exception,
   };
-  final today = CalendarDay.fromDateTime(now);
+  final today = plan.wallClockAt(now).day;
   for (var offset = 0; offset <= 370; offset += 1) {
     final day = today.addDays(offset);
     if (!occursOnConsideringExceptions(
@@ -3998,7 +4052,7 @@ CalendarDay? nextWakePlanTargetDay({
     )) {
       continue;
     }
-    if (plan.targetAt(day).isBefore(now)) {
+    if (plan.targetInstant(day).isBefore(now)) {
       continue;
     }
     return day;

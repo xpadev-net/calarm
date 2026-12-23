@@ -78,8 +78,8 @@ void main() {
   }
 
   group('schema', () {
-    test('starts at migration version 5', () {
-      expect(database.schemaVersion, 6);
+    test('starts at migration version 7', () {
+      expect(database.schemaVersion, 7);
       expect(database.migration, isNotNull);
     });
 

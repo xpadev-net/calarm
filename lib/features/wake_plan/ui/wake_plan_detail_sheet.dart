@@ -117,7 +117,12 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
         _updatingExceptionIds.isNotEmpty;
     final toggleableOccurrences =
         _occurrences
-            .where((occurrence) => occurrence.isUserToggleEligibleAt(liveNow))
+            .where(
+              (occurrence) => occurrence.isUserToggleEligibleAt(
+                liveNow,
+                timeZoneId: plan.timeZoneId,
+              ),
+            )
             .toList(growable: false)
           ..sort(
             (left, right) => left.scheduledAt.compareTo(right.scheduledAt),
@@ -378,10 +383,13 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
     final now = widget.clock();
     DateTime? nextBoundary;
     for (final occurrence in _occurrences) {
-      if (!occurrence.isUserToggleEligibleAt(now)) {
+      if (!occurrence.isUserToggleEligibleAt(
+        now,
+        timeZoneId: _wakePlan.timeZoneId,
+      )) {
         continue;
       }
-      final boundary = occurrence.scheduledAt.toDateTime();
+      final boundary = _wakePlan.instantOf(occurrence.scheduledAt);
       if (nextBoundary == null || boundary.isBefore(nextBoundary)) {
         nextBoundary = boundary;
       }
@@ -681,13 +689,17 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
 String? wakePlanResultNextFireLabel({
   required WakePlanSchedulingResult result,
   required DateTime now,
+  String? timeZoneId,
 }) {
   final futureOccurrences =
       result.occurrences
           .where(
             (occurrence) =>
                 occurrence.status == AlarmOccurrenceStatus.scheduled &&
-                !occurrence.scheduledAt.toDateTime().isBefore(now),
+                !instantInZone(
+                  occurrence.scheduledAt,
+                  timeZoneId,
+                ).isBefore(now),
           )
           .toList()
         ..sort((left, right) => left.scheduledAt.compareTo(right.scheduledAt));
@@ -702,7 +714,7 @@ String? wakePlanNextFireLabel({
   required DateTime now,
   Iterable<WakePlanOccurrenceException> exceptions = const [],
 }) {
-  final today = CalendarDay.fromDateTime(now);
+  final today = plan.wallClockAt(now).day;
   if (plan.repeatRule.type == RepeatType.oneTime) {
     final oneTimeDate = plan.repeatRule.oneTimeDate;
     if (oneTimeDate == null || oneTimeDate.compareTo(today) < 0) {
@@ -762,11 +774,13 @@ DateTime? _earliestAlarmAtOrAfter(
     alarmAt.isBefore(targetAt);
     alarmAt = alarmAt.add(plan.interval)
   ) {
-    if (!alarmAt.isBefore(now)) {
+    if (!plan.instantOf(DateMinute.fromDateTime(alarmAt)).isBefore(now)) {
       return alarmAt;
     }
   }
-  return targetAt.isBefore(now) ? null : targetAt;
+  return plan.instantOf(DateMinute.fromDateTime(targetAt)).isBefore(now)
+      ? null
+      : targetAt;
 }
 
 String _repeatLabel(RepeatRule repeatRule) {

@@ -19,6 +19,8 @@ dependencies:
   riverpod_annotation: ^4.0.0
   sqlite3: ^2.9.4
   sqlite3_flutter_libs: ^0.5.40
+  timezone: ^0.11.2
+  flutter_timezone: ^5.1.1
 
 dev_dependencies:
   flutter_test:
