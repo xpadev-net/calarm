@@ -1,5 +1,6 @@
 import '../../../core/platform/native_alarm_gateway.dart';
 import '../../../core/time/time.dart';
+import '../../wake_plan/application/occurrence_planner.dart';
 import '../../wake_plan/application/wake_plan_service.dart';
 import '../../wake_plan/data/wake_plan_data.dart';
 import '../../wake_plan/domain/wake_plan_domain.dart';
@@ -46,7 +47,12 @@ class AlarmRingingController {
         continue;
       }
       snapshots.add(
-        _snapshotFor(plan: plan, current: active, occurrences: occurrences),
+        _snapshotFor(
+          plan: plan,
+          current: active,
+          occurrences: occurrences,
+          exceptions: await store.fetchExceptionsForPlan(plan.id),
+        ),
       );
     }
 
@@ -325,6 +331,7 @@ class AlarmRingingController {
     required WakePlan plan,
     required AlarmOccurrence current,
     required List<AlarmOccurrence> occurrences,
+    required List<WakePlanOccurrenceException> exceptions,
   }) {
     final sorted = [...occurrences]
       ..sort((left, right) => left.scheduledAt.compareTo(right.scheduledAt));
@@ -345,7 +352,32 @@ class AlarmRingingController {
       occurrenceIndex: currentIndex < 0 ? 1 : currentIndex + 1,
       occurrenceCount: sorted.length,
       nextScheduledAt: nextScheduled?.scheduledAt,
+      movedTargetAt: _movedTargetAt(plan, current, exceptions),
     );
+  }
+
+  /// The wake target of the moved occurrence that [current] belongs to, if any.
+  DateMinute? _movedTargetAt(
+    WakePlan plan,
+    AlarmOccurrence current,
+    List<WakePlanOccurrenceException> exceptions,
+  ) {
+    for (final exception in exceptions) {
+      if (!exception.isMoved) {
+        continue;
+      }
+      final instance = const OccurrencePlanner().wakeInstanceFor(
+        plan,
+        exception.movedToDay!,
+        overrideTargetTime: exception.movedToTargetTime,
+      );
+      if (instance.occurrences.any(
+        (draft) => draft.scheduledAt == current.scheduledAt,
+      )) {
+        return instance.targetAt;
+      }
+    }
+    return null;
   }
 }
 
@@ -384,6 +416,10 @@ abstract class AlarmRingingStore {
   });
 
   Future<List<AlarmOccurrence>> fetchOccurrencesForPlan(String wakePlanId);
+
+  Future<List<WakePlanOccurrenceException>> fetchExceptionsForPlan(
+    String wakePlanId,
+  );
 }
 
 class AlarmRingingRepositoryStore implements AlarmRingingStore {
@@ -448,6 +484,13 @@ class AlarmRingingRepositoryStore implements AlarmRingingStore {
   Future<List<AlarmOccurrence>> fetchOccurrencesForPlan(String wakePlanId) {
     return _repository.fetchOccurrencesForPlan(wakePlanId);
   }
+
+  @override
+  Future<List<WakePlanOccurrenceException>> fetchExceptionsForPlan(
+    String wakePlanId,
+  ) {
+    return _repository.fetchExceptionsForPlan(wakePlanId);
+  }
 }
 
 class AlarmRingingSnapshot {
@@ -457,6 +500,7 @@ class AlarmRingingSnapshot {
     required this.occurrenceIndex,
     required this.occurrenceCount,
     required this.nextScheduledAt,
+    this.movedTargetAt,
   });
 
   final WakePlan wakePlan;
@@ -464,6 +508,9 @@ class AlarmRingingSnapshot {
   final int occurrenceIndex;
   final int occurrenceCount;
   final DateMinute? nextScheduledAt;
+
+  /// Set when the current alarm belongs to a moved occurrence. Plan time.
+  final DateMinute? movedTargetAt;
 }
 
 enum AlarmDismissResult {

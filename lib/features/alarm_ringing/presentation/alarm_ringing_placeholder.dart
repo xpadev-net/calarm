@@ -324,6 +324,9 @@ String _formatDateTime(DateTime value) {
 
 TimeOfDayMinutes _deviceTargetTime(AlarmRingingSnapshot snapshot) {
   final plan = snapshot.wakePlan;
+  if (snapshot.movedTargetAt case final moved?) {
+    return plan.deviceWallClock(moved.day, moved.time).time;
+  }
   final rings = snapshot.currentOccurrence.scheduledAt;
   // An alarm later in the day than the target belongs to the next day's.
   final targetDay = rings.time.compareTo(plan.targetTime) > 0

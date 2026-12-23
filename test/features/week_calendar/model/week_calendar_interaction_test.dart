@@ -1,9 +1,53 @@
 import 'package:calarm/core/time/time.dart';
 import 'package:calarm/features/week_calendar/model/week_calendar_interaction.dart';
+import 'package:calarm/features/week_calendar/presentation/week_calendar_format.dart';
 import 'package:calarm/features/wake_plan/domain/wake_plan_domain.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('a moved occurrence shows and reports its new time', () {
+    final createdAt = DateTime(2026, 7, 1);
+    final day = CalendarDay(year: 2026, month: 7, day: 8);
+    final plan = WakePlan(
+      id: 'moved',
+      title: 'Morning',
+      targetTime: TimeOfDayMinutes.fromHourMinute(hour: 7, minute: 0),
+      startOffset: const Duration(minutes: 60),
+      interval: const Duration(minutes: 5),
+      repeatRule: RepeatRule.weekly({Weekday.wednesday}),
+      isEnabled: true,
+      status: WakePlanStatus.scheduled,
+      soundId: defaultWakePlanSoundId,
+      vibrationEnabled: true,
+      createdAt: createdAt,
+      updatedAt: createdAt,
+    );
+
+    final block = weekCalendarWakePlanBlocks(
+      week: WeekRange(start: day, visibleDays: 1),
+      wakePlans: [plan],
+      exceptionsByWakePlanId: {
+        plan.id: [
+          WakePlanOccurrenceException(
+            wakePlanId: plan.id,
+            originalDay: day,
+            type: WakePlanOccurrenceExceptionType.moved,
+            movedToDay: day,
+            movedToTargetTime: TimeOfDayMinutes.fromHourMinute(
+              hour: 9,
+              minute: 30,
+            ),
+            createdAt: createdAt,
+            updatedAt: createdAt,
+          ),
+        ],
+      },
+    ).single;
+
+    expect(weekCalendarWakePlanBlockLabel(block), startsWith('09:30\n'));
+    expect(block.tapTarget.targetAt, DateTime(2026, 7, 8, 9, 30));
+  });
+
   final monday = CalendarDay(year: 2026, month: 7, day: 6);
   final week = WeekRange(start: monday);
 

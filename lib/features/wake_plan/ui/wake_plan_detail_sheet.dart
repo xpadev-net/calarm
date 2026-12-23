@@ -42,6 +42,7 @@ class WakePlanDetailSheet extends StatefulWidget {
     required this.defaults,
     required this.existingWakePlans,
     required this.existingExceptions,
+    this.holidays = const {},
     required this.onEdit,
     required this.onDelete,
     required this.onSkipOccurrence,
@@ -60,6 +61,7 @@ class WakePlanDetailSheet extends StatefulWidget {
 
   /// Per-occurrence skip/move exceptions currently recorded for this plan.
   final List<WakePlanOccurrenceException> existingExceptions;
+  final Set<CalendarDay> holidays;
   final WakePlanEditSave onEdit;
   final WakePlanDelete onDelete;
   final WakePlanOccurrenceSkip onSkipOccurrence;
@@ -109,6 +111,11 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
       plan: plan,
       now: liveNow,
       exceptions: widget.existingExceptions,
+      holidays: widget.holidays,
+      turnedOff: {
+        for (final occurrence in _occurrences)
+          if (occurrence.isUserDisabled) occurrence.scheduledAt,
+      },
     );
     final isRepeating = plan.repeatRule.type != RepeatType.oneTime;
     final referenceDay = zoneReferenceDay(plan, liveNow);
@@ -556,7 +563,7 @@ class _WakePlanDetailSheetState extends State<WakePlanDetailSheet> {
     final plan = _wakePlan;
     final firstDate = widget.now.subtract(const Duration(days: 1));
     final lastDate = widget.now.add(const Duration(days: 365));
-    final current = plan.deviceWallClock(widget.target.targetDay);
+    final current = DateMinute.fromDateTime(widget.target.targetAt);
     final currentTargetDay = current.day.startOfDay;
     // A past occurrence's own day can fall before `firstDate` — clamp so
     // `initialDate` always satisfies showDatePicker's firstDate/lastDate
@@ -730,6 +737,8 @@ String? wakePlanNextFireLabel({
   required WakePlan plan,
   required DateTime now,
   Iterable<WakePlanOccurrenceException> exceptions = const [],
+  Set<CalendarDay> holidays = const {},
+  Set<DateMinute> turnedOff = const {},
 }) {
   final today = plan.wallClockAt(now).day;
   if (plan.repeatRule.type == RepeatType.oneTime) {
@@ -745,10 +754,11 @@ String? wakePlanNextFireLabel({
   DateTime? nextFire;
   for (var offset = 0; offset <= 370; offset += 1) {
     final day = today.addDays(offset);
-    if (!plan.occursOn(day) || exceptionsByOriginalDay.containsKey(day)) {
+    if (!plan.occursOnConsideringHolidays(day, holidays) ||
+        exceptionsByOriginalDay.containsKey(day)) {
       continue;
     }
-    nextFire = _earliestAlarmAtOrAfter(plan, day, now);
+    nextFire = _earliestAlarmAtOrAfter(plan, day, now, turnedOff);
     if (nextFire != null) {
       break;
     }
@@ -762,6 +772,7 @@ String? wakePlanNextFireLabel({
       plan,
       exception.movedToDay!,
       now,
+      turnedOff,
       overrideTargetTime: exception.movedToTargetTime,
     );
     if (movedAlarm != null &&
@@ -776,7 +787,8 @@ String? wakePlanNextFireLabel({
 DateTime? _earliestAlarmAtOrAfter(
   WakePlan plan,
   CalendarDay day,
-  DateTime now, {
+  DateTime now,
+  Set<DateMinute> turnedOff, {
   TimeOfDayMinutes? overrideTargetTime,
 }) {
   final instance = const OccurrencePlanner().wakeInstanceFor(
@@ -786,7 +798,7 @@ DateTime? _earliestAlarmAtOrAfter(
   );
   for (final occurrence in instance.occurrences) {
     final instant = plan.instantOf(occurrence.scheduledAt);
-    if (!instant.isBefore(now)) {
+    if (!instant.isBefore(now) && !turnedOff.contains(occurrence.scheduledAt)) {
       return instant;
     }
   }

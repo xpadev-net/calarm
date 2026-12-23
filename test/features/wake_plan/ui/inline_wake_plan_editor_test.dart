@@ -214,6 +214,36 @@ void main() {
     );
   });
 
+  testWidgets('a submitted draft can be closed once its target passed', (
+    tester,
+  ) async {
+    final draft = _draft(
+      startAt: DateTime(2026, 7, 8, 9),
+      endAt: DateTime(2026, 7, 8, 10),
+    );
+
+    await _pumpEditor(
+      tester,
+      draft: draft,
+      now: DateTime(2026, 7, 8, 10),
+      submissionAttempted: true,
+      onRangeChanged: _acceptRange,
+    );
+
+    expect(
+      find.text('The wake target has passed. Close this draft.'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('inline-wake-plan-cancel')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+  });
+
   testWidgets('date-time controls lock after submission', (tester) async {
     final draft = _draft(
       startAt: DateTime(2026, 7, 8, 9),

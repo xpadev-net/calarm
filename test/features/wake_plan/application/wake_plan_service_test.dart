@@ -8619,6 +8619,28 @@ void main() {
       );
     });
 
+    test('does not move an occurrence into the past', () async {
+      final plan = buildPlan(repeatRule: RepeatRule.weekly({Weekday.tuesday}));
+      final store = _LoggingWakePlanServiceStore(currentPlan: plan);
+      final gateway = FakeNativeAlarmGateway();
+
+      final result = await service(store: store, gateway: gateway)
+          .moveOccurrence(
+            wakePlan: plan,
+            fromDay: tuesday,
+            toDay: monday,
+            toTime: TimeOfDayMinutes.fromHourMinute(hour: 5, minute: 0),
+          );
+
+      expect(result.isSuccess, isFalse);
+      expect(
+        result.warning?.message,
+        'Choose a future time for this occurrence.',
+      );
+      expect(store.exceptionsById, isEmpty);
+      expect(store.savedPlans, isEmpty);
+    });
+
     test('rejects moving onto a day that already has an occurrence', () async {
       final plan = buildPlan(
         repeatRule: RepeatRule.weekly({Weekday.monday, Weekday.tuesday}),

@@ -301,6 +301,13 @@ class _AlarmRingingStore implements AlarmRingingStore {
   }
 
   @override
+  Future<List<WakePlanOccurrenceException>> fetchExceptionsForPlan(
+    String wakePlanId,
+  ) async {
+    return const [];
+  }
+
+  @override
   Future<List<WakePlan>> fetchWakePlans({
     required DateTime now,
     bool includeExpiredOneTimeHistory = false,

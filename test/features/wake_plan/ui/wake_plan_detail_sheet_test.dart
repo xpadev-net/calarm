@@ -8,6 +8,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('next fire skips holidays and turned-off alarms', () {
+    final plan = _plan().copyWith(skipHolidays: true);
+    final now = DateTime(2026, 7, 8, 5, 30);
+
+    expect(
+      wakePlanNextFireLabel(plan: plan, now: now, holidays: {_targetDay}),
+      '2026-07-09 06:00',
+    );
+    expect(
+      wakePlanNextFireLabel(
+        plan: plan,
+        now: now,
+        turnedOff: {DateMinute.fromDateTime(DateTime(2026, 7, 8, 6))},
+      ),
+      '2026-07-08 06:05',
+    );
+  });
+
   testWidgets('asks confirmation before deleting a one-time wake plan', (
     tester,
   ) async {

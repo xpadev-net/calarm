@@ -174,6 +174,35 @@ void main() {
     expect(savedPlan?.repeatRule, RepeatRule.weekly({Weekday.wednesday}));
   });
 
+  testWidgets('edits a plan whose lengths are not menu choices', (
+    tester,
+  ) async {
+    for (final minutes in [15, 35]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          home: Scaffold(
+            body: CreateWakePlanSheet(
+              initialTarget: _target(),
+              now: DateTime(2026, 7, 8, 5, 30),
+              clock: () => DateTime(2026, 7, 8, 5, 30),
+              defaults: AppSettings.initial(),
+              existingWakePlans: const [],
+              existingWakePlan: _plan(
+                id: 'drawn',
+                targetDay: CalendarDay(year: 2026, month: 7, day: 8),
+              ).copyWith(startOffset: Duration(minutes: minutes)),
+              onSave: (_) async => _successResult(),
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('$minutes min'), findsOneWidget);
+    }
+  });
+
   testWidgets('does not save a past concrete target', (tester) async {
     var saved = false;
 

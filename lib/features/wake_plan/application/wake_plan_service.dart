@@ -2725,6 +2725,22 @@ class WakePlanService {
     }
 
     final now = _clock();
+    final movedTargetAt = currentPlan.instantOf(
+      DateMinute(day: toDay, time: toTime ?? currentPlan.targetTime),
+    );
+    if (!movedTargetAt.isAfter(now)) {
+      return _failedMutationResult(
+        wakePlanId: currentPlan.id,
+        status: WakePlanSchedulingStatus.scheduleFailed,
+        scheduleResult: null,
+        cancelResult: null,
+        occurrences: const [],
+        warning: const WakePlanSchedulingWarning(
+          kind: WakePlanSchedulingWarningKind.scheduleFailed,
+          message: 'Choose a future time for this occurrence.',
+        ),
+      );
+    }
     final previousException = exceptionsByOriginalDay[fromDay];
     await _store.saveOccurrenceException(
       WakePlanOccurrenceException(

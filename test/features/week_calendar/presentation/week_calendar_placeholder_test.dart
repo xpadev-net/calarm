@@ -610,6 +610,55 @@ void main() {
     );
   });
 
+  testWidgets('closes a failed draft whose target has since passed', (
+    tester,
+  ) async {
+    var currentNow = DateTime(2026, 7, 8, 5, 30);
+    final gateway = FakeNativeAlarmGateway()
+      ..scheduleFailureReason = ScheduleFailureReason.nativeError;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          weekCalendarRepositoryProvider.overrideWith(
+            (ref) async => repository,
+          ),
+          wakePlanDefaultsRepositoryProvider.overrideWith(
+            (ref) async => repository,
+          ),
+          weekCalendarNativeAlarmGatewayProvider.overrideWith((ref) => gateway),
+          weekCalendarClockProvider.overrideWith(
+            (ref) =>
+                () => currentNow,
+          ),
+        ],
+        child: const MaterialApp(home: Scaffold(body: _WeekCalendarHarness())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    _calendar(tester).onTargetTap!(
+      WeekCalendarTapTarget(
+        day: CalendarDay(year: 2026, month: 7, day: 8),
+        time: TimeOfDayMinutes.fromHourMinute(hour: 7, minute: 0),
+      ),
+      WeekRange(
+        start: CalendarDay(year: 2026, month: 7, day: 8),
+        visibleDays: 2,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Retry'), findsOneWidget);
+
+    currentNow = DateTime(2026, 7, 8, 9);
+    await tester.pump(const Duration(minutes: 1));
+    await tester.tap(find.byKey(const ValueKey('inline-wake-plan-cancel')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('inline-wake-plan-editor')), findsNothing);
+  });
+
   testWidgets('past direct end stays unsavable', (tester) async {
     await tester.pumpWidget(
       ProviderScope(

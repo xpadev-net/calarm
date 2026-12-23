@@ -332,10 +332,13 @@ class WeekCalendarWakePlanTapTarget {
     required this.wakePlan,
     required this.targetDay,
     CalendarDay? originalDay,
-  }) : originalDay = originalDay ?? targetDay;
+    DateTime? targetAt,
+  }) : originalDay = originalDay ?? targetDay,
+       _targetAt = targetAt;
 
   final WakePlan wakePlan;
   final CalendarDay targetDay;
+  final DateTime? _targetAt;
 
   /// The natural occurrence day this tap resolves to for per-occurrence
   /// actions (skip/move/delete-this-and-following) — equal to [targetDay]
@@ -343,7 +346,9 @@ class WeekCalendarWakePlanTapTarget {
   /// [WakePlanOccurrenceException].
   final CalendarDay originalDay;
 
-  DateTime get targetAt => wakePlan.targetInstant(targetDay);
+  /// When this occurrence's wake target is, which a move can set to another
+  /// time than the plan's.
+  DateTime get targetAt => _targetAt ?? wakePlan.targetInstant(targetDay);
 }
 
 class WeekCalendarWakePlanBlock {
@@ -390,6 +395,7 @@ class WeekCalendarWakePlanBlock {
       wakePlan: wakePlan,
       targetDay: targetDay,
       originalDay: originalDay,
+      targetAt: targetAt,
     );
   }
 

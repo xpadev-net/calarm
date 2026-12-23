@@ -64,6 +64,9 @@ class _InlineWakePlanEditorState extends State<InlineWakePlanEditor>
 
   bool get _isFuture => _pendingEndAt.isAfter(_now);
   bool get _editingEnabled => !widget.saving && !widget.submissionAttempted;
+  // A submitted draft is kept for Retry, which a passed target rules out.
+  bool get _cancelEnabled =>
+      !widget.saving && (!widget.submissionAttempted || !_isFuture);
 
   @override
   void initState() {
@@ -189,7 +192,11 @@ class _InlineWakePlanEditorState extends State<InlineWakePlanEditor>
   Widget build(BuildContext context) {
     final guidance =
         _rangeError ??
-        (!_isFuture ? 'Move the wake target to a future time.' : widget.error);
+        (_isFuture
+            ? widget.error
+            : widget.submissionAttempted
+            ? 'The wake target has passed. Close this draft.'
+            : 'Move the wake target to a future time.');
     final colorScheme = Theme.of(context).colorScheme;
 
     return Material(
@@ -207,12 +214,10 @@ class _InlineWakePlanEditorState extends State<InlineWakePlanEditor>
             builder: (context, constraints) {
               final cancel = IconButton(
                 key: const ValueKey('inline-wake-plan-cancel'),
-                tooltip: widget.submissionAttempted
+                tooltip: widget.submissionAttempted && !_cancelEnabled
                     ? 'Cannot cancel after submission'
                     : 'Cancel',
-                onPressed: widget.saving || widget.submissionAttempted
-                    ? null
-                    : widget.onCancel,
+                onPressed: _cancelEnabled ? widget.onCancel : null,
                 icon: const Icon(Icons.close),
               );
               final summary = Column(
