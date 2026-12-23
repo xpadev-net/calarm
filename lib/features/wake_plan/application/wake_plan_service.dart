@@ -1071,6 +1071,9 @@ class WakePlanService {
     required WakePlanNativeInventorySnapshot? inventory,
     required DateTime now,
   }) async {
+    // The caller's set is unmodifiable; duplicate identities found below have
+    // to block only the affected plans instead of failing every plan.
+    corruptOccurrenceWakePlanIds = Set.of(corruptOccurrenceWakePlanIds);
     final originalById = {
       for (final occurrence in occurrences) occurrence.id: occurrence,
     };
@@ -1105,14 +1108,14 @@ class WakePlanService {
     };
     final desiredById = <String, AlarmOccurrence>{};
     final desiredPlanIdsById = <String, Set<String>>{};
+    final exceptionsByPlanId = <String, List<WakePlanOccurrenceException>>{};
     for (final plan in plans) {
       if (!activePlanIds.contains(plan.id)) {
         continue;
       }
-      for (final occurrence in (await _buildOccurrenceBundle(
-        plan: plan,
-        now: now,
-      )).occurrences) {
+      final bundle = await _buildOccurrenceBundle(plan: plan, now: now);
+      exceptionsByPlanId[plan.id] = bundle.exceptions;
+      for (final occurrence in bundle.occurrences) {
         desiredById[occurrence.id] = occurrence;
         (desiredPlanIdsById[occurrence.id] ??= {}).add(plan.id);
       }
@@ -1143,6 +1146,7 @@ class WakePlanService {
           _hasPastEditRetirementSignature(
             occurrence: occurrence,
             plan: owningPlan,
+            exceptions: exceptionsByPlanId[occurrence.wakePlanId] ?? const [],
           );
       if (activePlanIds.contains(occurrence.wakePlanId) &&
           (isFuture || hasPastEditRetirementSignature) &&
@@ -1353,6 +1357,7 @@ class WakePlanService {
           _hasPastEditRetirementSignature(
             occurrence: occurrence,
             plan: owningPlan,
+            exceptions: exceptionsByPlanId[occurrence.wakePlanId] ?? const [],
           );
       if (!isFuture && !hasPastEditRetirementSignature) {
         continue;
@@ -2743,26 +2748,37 @@ class WakePlanService {
   bool _isCanonicalOccurrenceForPlan({
     required AlarmOccurrence occurrence,
     required WakePlan plan,
+    required List<WakePlanOccurrenceException> exceptions,
   }) {
     final scheduledAt = occurrence.scheduledAt.toDateTime();
     for (final targetDay in [
       occurrence.scheduledAt.day,
       occurrence.scheduledAt.day.addDays(1),
     ]) {
-      if (!plan.occursOn(targetDay)) {
-        continue;
+      final targetTimes = [
+        if (plan.occursOn(targetDay)) plan.targetTime,
+        // A moved instance rings on a day and time that the repeat rule alone
+        // does not produce.
+        for (final exception in exceptions)
+          if (exception.isMoved && exception.movedToDay == targetDay)
+            exception.movedToTargetTime ?? plan.targetTime,
+      ];
+      for (final targetTime in targetTimes) {
+        final targetAt = targetDay.at(targetTime);
+        final startAt = targetStartAt(
+          targetAt: targetAt,
+          startOffset: plan.startOffset,
+        );
+        if (scheduledAt.isBefore(startAt) || scheduledAt.isAfter(targetAt)) {
+          continue;
+        }
+        if (scheduledAt == targetAt ||
+            scheduledAt.difference(startAt).inMinutes %
+                    plan.interval.inMinutes ==
+                0) {
+          return true;
+        }
       }
-      final startAt = plan.startAt(targetDay);
-      final targetAt = plan.targetAt(targetDay);
-      if (scheduledAt.isBefore(startAt) || scheduledAt.isAfter(targetAt)) {
-        continue;
-      }
-      if (scheduledAt == targetAt) {
-        return true;
-      }
-      return scheduledAt.difference(startAt).inMinutes %
-              plan.interval.inMinutes ==
-          0;
     }
     return false;
   }
@@ -2770,6 +2786,7 @@ class WakePlanService {
   bool _hasPastEditRetirementSignature({
     required AlarmOccurrence occurrence,
     required WakePlan plan,
+    required List<WakePlanOccurrenceException> exceptions,
   }) {
     final retainsRetirableIdentity = switch (occurrence.status) {
       AlarmOccurrenceStatus.scheduled ||
@@ -2779,7 +2796,11 @@ class WakePlanService {
       _ => false,
     };
     return retainsRetirableIdentity &&
-        !_isCanonicalOccurrenceForPlan(occurrence: occurrence, plan: plan);
+        !_isCanonicalOccurrenceForPlan(
+          occurrence: occurrence,
+          plan: plan,
+          exceptions: exceptions,
+        );
   }
 
   bool _hasValidNativeReservation(
@@ -3148,6 +3169,7 @@ class WakePlanService {
     return WakePlanOccurrenceBundle(
       occurrences: createdOccurrences,
       requests: requests,
+      exceptions: exceptions,
       // Only an exception that could still affect today or a future day
       // explains an otherwise-empty bundle — a stale exception from a day
       // that has already passed shouldn't excuse a plan with genuinely no
@@ -3215,6 +3237,7 @@ class WakePlanService {
       occurrences: occurrences,
       requests: requests,
       hasActiveExceptions: bundle.hasActiveExceptions,
+      exceptions: bundle.exceptions,
     );
   }
 
