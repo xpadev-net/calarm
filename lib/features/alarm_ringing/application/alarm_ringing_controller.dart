@@ -362,6 +362,22 @@ class AlarmRingingController {
     AlarmOccurrence current,
     List<WakePlanOccurrenceException> exceptions,
   ) {
+    // Scheduling takes natural windows before moved ones, so an alarm they
+    // share belongs to the natural one. A window starts at most a day early.
+    final replacedDays = {
+      for (final exception in exceptions) exception.originalDay,
+    };
+    final day = current.scheduledAt.day;
+    for (final naturalDay in [day, day.addDays(1)]) {
+      if (!replacedDays.contains(naturalDay) &&
+          plan.occursOnConsideringHolidays(naturalDay, const {}) &&
+          const OccurrencePlanner()
+              .wakeInstanceFor(plan, naturalDay)
+              .occurrences
+              .any((draft) => draft.scheduledAt == current.scheduledAt)) {
+        return null;
+      }
+    }
     for (final exception in exceptions) {
       if (!exception.isMoved) {
         continue;

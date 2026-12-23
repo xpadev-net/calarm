@@ -768,7 +768,12 @@ class _OverlaidScrollView extends CustomScrollView {
       fit: StackFit.expand,
       children: [
         super.buildViewport(context, offset, axisDirection, slivers),
-        overlay,
+        // The scrollable expects every node inside it to be tagged like the
+        // viewport's own.
+        Semantics(
+          tagForChildren: RenderViewport.useTwoPaneSemantics,
+          child: overlay,
+        ),
       ],
     );
   }
