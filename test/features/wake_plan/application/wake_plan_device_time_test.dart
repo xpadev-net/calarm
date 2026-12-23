@@ -140,20 +140,6 @@ void main() {
       );
     });
 
-    test('does not turn off another instant with the same numbers', () async {
-      final turnedOff = await turnOffFirstAlarm();
-
-      // The device time entered reads like the old plan zone time did.
-      await service.editPlan(
-        plan().copyWith(timeZoneId: deviceTimeZoneRequest),
-      );
-
-      expect(
-        gateway.scheduledRequests.map((request) => request.scheduledAt),
-        contains(turnedOff.scheduledAt.toDateTime()),
-      );
-    });
-
     test('keeps the old zone when the new one cannot be saved', () async {
       final skipped = planTarget.day.addDays(7);
       await service.skipOccurrence(wakePlan: plan(), day: skipped);
@@ -194,6 +180,95 @@ void main() {
         gateway.scheduledRequests.map((request) => request.targetAt).toSet(),
         {deviceTarget},
       );
+    });
+  });
+
+  // Both zones are named, so these hold wherever the tests run.
+  group('adopting a zone behind the plan zone', () {
+    const tokyo = 'Asia/Tokyo';
+    const newYork = 'America/New_York';
+    late WakePlanDatabase database;
+    late WakePlanRepository repository;
+    late FakeNativeAlarmGateway gateway;
+    late WakePlanService service;
+    late DateTime now;
+
+    WakePlan morning() {
+      return plan(repeatRule: RepeatRule.weekly({Weekday.monday})).copyWith(
+        targetTime: TimeOfDayMinutes.fromHourMinute(hour: 9, minute: 0),
+        timeZoneId: tokyo,
+      );
+    }
+
+    // 09:00 as entered on a device in New York.
+    Future<void> editThere() {
+      return service.editPlan(
+        morning().copyWith(timeZoneId: deviceTimeZoneRequest),
+      );
+    }
+
+    final newYorkAlarms = [
+      DateTime.utc(2026, 7, 6, 12, 45),
+      DateTime.utc(2026, 7, 6, 12, 50),
+      DateTime.utc(2026, 7, 6, 12, 55),
+      DateTime.utc(2026, 7, 6, 13),
+    ];
+
+    setUp(() async {
+      database = WakePlanDatabase(NativeDatabase.memory());
+      repository = WakePlanRepository(database);
+      gateway = FakeNativeAlarmGateway();
+      // Sunday in Tokyo, before the plan's Monday.
+      now = DateTime.utc(2026, 7, 4, 12).toLocal();
+      service = WakePlanService(
+        repository: repository,
+        nativeAlarmGateway: gateway,
+        clock: () => now,
+        deviceTimeZoneId: () async => newYork,
+        coordinator: WakePlanMutationCoordinator(),
+      );
+      await service.createPlan(morning());
+      gateway.scheduledRequests.clear();
+    });
+
+    tearDown(() async {
+      await database.close();
+    });
+
+    test('registers times that alarms already rung were named by', () async {
+      // Five minutes after the Tokyo target, with its reservations still held.
+      now = DateTime.utc(2026, 7, 6, 0, 5).toLocal();
+
+      await editThere();
+
+      expect([
+        for (final request in gateway.scheduledRequests)
+          request.scheduledAt.toUtc(),
+      ], newYorkAlarms);
+      expect(
+        gateway.scheduledRequests.map(
+          (request) => request.reservationGeneration,
+        ),
+        everyElement(greaterThan(0)),
+      );
+    });
+
+    test('does not turn off another instant with the same numbers', () async {
+      final first = (await repository.fetchOccurrencesForPlan('plan-1')).first;
+      final turnedOff = await service.setOccurrenceEnabled(
+        wakePlanId: 'plan-1',
+        occurrenceId: first.id,
+        enabled: false,
+      );
+      expect(turnedOff.status, AlarmOccurrenceToggleStatus.disabled);
+      gateway.scheduledRequests.clear();
+
+      await editThere();
+
+      expect([
+        for (final request in gateway.scheduledRequests)
+          request.scheduledAt.toUtc(),
+      ], newYorkAlarms);
     });
   });
 }

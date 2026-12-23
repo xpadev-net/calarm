@@ -65,11 +65,15 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
 
   DateTime get _currentNow => widget.clock?.call() ?? DateTime.now();
 
-  /// Whether an edited plan keeps its own zone and time. Only a new time of day
-  /// makes it adopt the device zone, so that changing days moves no instant.
+  /// Whether an edited plan keeps its own zone and time. A new time of day makes
+  /// it adopt the device zone, and so does turning a one-time plan into a
+  /// repeating one, whose dates are all new. Changing only the days of a series
+  /// does not, so that no instant moves.
   bool get _keepsPlanZone =>
       widget.existingWakePlan?.timeZoneId != null &&
-      _targetTime == _initialTargetTime;
+      _targetTime == _initialTargetTime &&
+      (_initialOption != _RepeatOption.oneTime ||
+          _repeatOption == _RepeatOption.oneTime);
 
   /// The rule to store when [_keepsPlanZone]: the days chosen as the device
   /// shows them, named as the plan zone does.

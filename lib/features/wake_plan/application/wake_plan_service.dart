@@ -1809,10 +1809,11 @@ class WakePlanService {
     );
   }
 
-  /// Moves the alarms the user turned off in [from]'s zone to the ids they have
-  /// in [to]'s, so each stays off at its instant and at no other. Returns the
-  /// previous row of every id written, or null where there was none.
-  Future<Map<String, AlarmOccurrence?>> _moveDisabledOccurrences({
+  /// Keeps the rows of [from]'s zone from standing for other instants in [to]'s:
+  /// a row that would now read as an upcoming alarm at another time is retired,
+  /// and alarms the user turned off move to the ids their instants have now.
+  /// Returns the previous row of every id written, or null where there was none.
+  Future<Map<String, AlarmOccurrence?>> _rezoneOccurrences({
     required WakePlan from,
     required WakePlan to,
     required DateTime now,
@@ -1824,18 +1825,28 @@ class WakePlanService {
     final written = <String, AlarmOccurrence>{};
     final upcoming = <DateTime>[];
     for (final row in existing.values) {
-      if (!row.isUserDisabled) {
-        continue;
-      }
       final instant = from.instantOf(row.scheduledAt);
-      if (instant.isAfter(now)) {
+      final reread = to.instantOf(row.scheduledAt);
+      final turnedOff = row.isUserDisabled && instant.isAfter(now);
+      if (turnedOff) {
         upcoming.add(instant);
-      } else if (!to.instantOf(row.scheduledAt).isAfter(now)) {
+      }
+      // An alarm that already rang, for one, still holds its reservation.
+      final standsForAnother =
+          row.status != AlarmOccurrenceStatus.cancelled &&
+          !reread.isBefore(now) &&
+          !reread.isAtSameMomentAs(instant);
+      if (!turnedOff && !standsForAnother) {
         continue;
       }
-      // There is no deleting a row; a cancelled one no longer suppresses.
+      // There is no deleting a row. A cancelled one is neither reused nor
+      // suppresses, and registering its id again raises the generation.
       written[row.id] = row.copyWith(
         status: AlarmOccurrenceStatus.cancelled,
+        platformAlarmId: null,
+        firedAt: null,
+        dismissedAt: null,
+        failureReason: null,
         updatedAt: now,
       );
     }
@@ -1944,7 +1955,7 @@ class WakePlanService {
             rezonedFrom,
             now,
           );
-          rowsBeforeMove = await _moveDisabledOccurrences(
+          rowsBeforeMove = await _rezoneOccurrences(
             from: rezonedFrom,
             to: pendingPlan,
             now: now,
