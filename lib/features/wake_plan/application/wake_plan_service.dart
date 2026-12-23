@@ -2693,8 +2693,9 @@ class WakePlanService {
   /// Future occurrences of a one-time plan that reconciliation still has to
   /// register: interrupted mutations, and rows that are cancelled or failed
   /// although the plan still wants them. Occurrences without a row are
-  /// registered when the plan has no row at all, or has a cancelled or failed
-  /// one, which is what an unfinished registration or replacement leaves.
+  /// registered too when the plan has a cancelled or failed row, which is what
+  /// an unfinished registration or replacement leaves, or when there is no row
+  /// on the plan's date at all (none saved yet, or the date has just changed).
   Future<Set<String>> _oneTimeRecoveryOccurrenceIds({
     required WakePlan plan,
     required DateTime now,
@@ -2706,9 +2707,14 @@ class WakePlanService {
     bool isUnregistered(AlarmOccurrenceStatus? status) =>
         status == AlarmOccurrenceStatus.cancelled ||
         status == AlarmOccurrenceStatus.failed;
+    final date = plan.repeatRule.oneTimeDate!;
     final includesMissing =
-        persistedOccurrences.isEmpty ||
-        persistedOccurrences.any((row) => isUnregistered(row.status));
+        persistedOccurrences.any((row) => isUnregistered(row.status)) ||
+        !persistedOccurrences.any(
+          (row) =>
+              row.scheduledAt.day == date ||
+              row.scheduledAt.day == date.addDays(-1),
+        );
     final desiredIds = await _canonicalFutureOccurrenceIds(
       plan: plan,
       now: now,

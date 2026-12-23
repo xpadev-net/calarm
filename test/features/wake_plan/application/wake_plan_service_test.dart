@@ -281,6 +281,25 @@ void main() {
       ]);
     });
 
+    test('registers a new date when all old rows were turned off', () async {
+      final store = _LoggingWakePlanServiceStore();
+      final gateway = FakeNativeAlarmGateway();
+      store
+        ..wakePlans = [buildPlan(repeatRule: RepeatRule.oneTime(nextMonth))]
+        // The edit stopped before the new date's rows were saved.
+        ..storedOccurrences = [
+          buildOccurrence(
+            id: 'plan-1:20640:420',
+            status: AlarmOccurrenceStatus.userDisabled,
+            platformAlarmId: null,
+          ),
+        ];
+
+      await service(store: store, gateway: gateway).reconcileSchedules();
+
+      expect(gateway.scheduledRequests, hasLength(4));
+    });
+
     test('reconciliation ignores a one-time plan that has passed', () async {
       final store = _LoggingWakePlanServiceStore();
       final gateway = FakeNativeAlarmGateway();
