@@ -1151,6 +1151,7 @@ class AndroidAlarmBridge(private val context: Context) : MethodChannel.MethodCal
                             reservationGeneration,
                         )
                     } else {
+                        AlarmSoundService.refresh(appContext)
                         notificationManager.cancel(effectivePlatformAlarmId.hashCode())
                         mutableMapOf(
                             "occurrenceId" to occurrenceId,

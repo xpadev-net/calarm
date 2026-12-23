@@ -352,6 +352,7 @@ internal object AndroidAlarmReplacementRecovery {
                 message = "Failed to remove a pending native alarm activation mirror.",
             )
         }
+        AlarmSoundService.refresh(appContext)
         appContext.getSystemService(NotificationManager::class.java)
             .cancel(request.platformAlarmId.hashCode())
         if (!cleanupStore.clear()) {
@@ -475,6 +476,7 @@ internal object AndroidAlarmReplacementRecovery {
                     message = "Failed to remove a retired native alarm mirror row.",
                 )
             }
+            AlarmSoundService.refresh(appContext)
             appContext.getSystemService(NotificationManager::class.java)
                 .cancel(request.platformAlarmId.hashCode())
         }

@@ -1,6 +1,5 @@
 package dev.xpa.calarm
 
-import android.app.Notification
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -11,8 +10,6 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import org.json.JSONObject
-import java.text.DateFormat
-import java.util.Date
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -68,7 +65,7 @@ class AlarmReceiver : BroadcastReceiver() {
         request: AlarmRequest,
     ): Boolean {
         val platformAlarmId = request.platformAlarmId
-        return deliverAlarm(
+        val delivered = deliverAlarm(
             store = store,
             platformAlarmId = platformAlarmId,
             notification = {
@@ -80,6 +77,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 )
             },
             screen = { openAlarmScreen(context, platformAlarmId) },
+            sound = { check(AlarmSoundService.refresh(context)) },
             vibration = if (request.vibrationEnabled) ({ vibrate(context) }) else null,
             recordDelivered = {
                 if (!AlarmEventStore(context).appendDelivered(platformAlarmId, System.currentTimeMillis())) {
@@ -87,6 +85,8 @@ class AlarmReceiver : BroadcastReceiver() {
                 }
             },
         )
+        if (!delivered) AlarmSoundService.refresh(context)
+        return delivered
     }
 
     private fun replacementRecoveryClaims(
@@ -121,8 +121,9 @@ class AlarmReceiver : BroadcastReceiver() {
         screen: () -> Unit,
         vibration: (() -> Unit)?,
         recordDelivered: () -> Unit = {},
+        sound: (() -> Unit)? = null,
     ): Boolean {
-        if (deliverFallbacks(notification, screen, vibration, recordDelivered)) return true
+        if (deliverFallbacks(notification, screen, vibration, recordDelivered, sound)) return true
         if (!store.remove(platformAlarmId)) {
             Log.e(TAG, "Failed to remove an undeliverable ringing alarm from native storage.")
         }
@@ -134,6 +135,7 @@ class AlarmReceiver : BroadcastReceiver() {
         screen: () -> Unit,
         vibration: (() -> Unit)?,
         recordFirstDelivery: () -> Unit = {},
+        sound: (() -> Unit)? = null,
     ): Boolean {
         var delivered = false
         fun markDelivered() {
@@ -167,6 +169,15 @@ class AlarmReceiver : BroadcastReceiver() {
                 Log.w(TAG, "Alarm vibration failed.", error)
             }
         }
+        // Last, so that its looping vibration replaces the one-shot one above.
+        if (sound != null) {
+            try {
+                sound()
+                markDelivered()
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Alarm sound service could not be started.", error)
+            }
+        }
         return delivered
     }
 
@@ -177,59 +188,8 @@ class AlarmReceiver : BroadcastReceiver() {
         nextAlarm: AlarmRequest?,
     ) {
         val notificationManager = context.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            notificationManager.createNotificationChannel(AlarmNotificationChannel.create())
-        }
-
-        val stopIntent = AlarmIntents.stopActivity(context, platformAlarmId)
-        val timeFormat = DateFormat.getTimeInstance(DateFormat.SHORT)
-        val scheduledTime = timeFormat.format(Date(request.scheduledAtMillis))
-        val targetTime = timeFormat.format(Date(request.targetAtMillis))
-        val privateText = buildString {
-            append("Scheduled: $scheduledTime\nWake target: $targetTime")
-            request.positionLabel()?.let { append("\n$it") }
-            nextAlarm?.let {
-                append("\nNext alarm: ${timeFormat.format(Date(it.scheduledAtMillis))}")
-            }
-        }
-        val publicNotification = notificationBuilder(context)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Wake alarm")
-            .setContentText("Alarm is ringing")
-            .setPriority(Notification.PRIORITY_MAX)
-            .setCategory(Notification.CATEGORY_ALARM)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(stopIntent)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .build()
-        val notification = notificationBuilder(context)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Wake alarm ringing now")
-            .setContentText("Scheduled $scheduledTime · wake target $targetTime")
-            .setStyle(Notification.BigTextStyle().bigText(privateText))
-            .setPriority(Notification.PRIORITY_MAX)
-            .setCategory(Notification.CATEGORY_ALARM)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(publicNotification)
-            .setFullScreenIntent(stopIntent, true)
-            .setContentIntent(stopIntent)
-            .setWhen(System.currentTimeMillis())
-            .setShowWhen(true)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .build()
-
+        val notification = AlarmNotifications.build(context, platformAlarmId, request, nextAlarm)
         notificationManager.notify(platformAlarmId.hashCode(), notification)
-    }
-
-    private fun notificationBuilder(context: Context): Notification.Builder {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, AlarmNotificationChannel.ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context)
-        }
     }
 
     private fun openAlarmScreen(context: Context, platformAlarmId: String) {
