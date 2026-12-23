@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import io.flutter.plugin.common.BinaryMessenger
+import java.nio.ByteBuffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +45,28 @@ class AndroidRecoveryTest {
         credentialPreferences().edit().clear().commit()
         ShadowAlarmManager.reset()
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    }
+
+    @Test
+    fun `app launch registers mirrored alarms the system dropped`() {
+        val request = alarmRequest("android:plan:dropped")
+        assertTrue(AlarmStore(context).put(request))
+        val messenger = object : BinaryMessenger {
+            override fun send(channel: String, message: ByteBuffer?) = Unit
+            override fun send(
+                channel: String,
+                message: ByteBuffer?,
+                callback: BinaryMessenger.BinaryReply?,
+            ) = Unit
+            override fun setMessageHandler(
+                channel: String,
+                handler: BinaryMessenger.BinaryMessageHandler?,
+            ) = Unit
+        }
+
+        AndroidAlarmBridge(context).register(messenger)
+
+        assertEquals(listOf(request.platformAlarmId), scheduledAlarmIds())
     }
 
     @Test
