@@ -727,12 +727,13 @@ jobs:
             status="BLOCKED"
             reason="Closest hosted iOS simulator runtime was ${runtime_version}, below iOS 26; platform-channel unavailable paths were smoke-tested only."
           fi
+          # Every simctl call here may face a hung simulator, so each one is bounded.
           collect_smoke_diagnostics() {
             local suffix="$1"
-            xcrun simctl spawn "${device_id}" log show --style compact --last 15m \
+            run_with_timeout 300 xcrun simctl spawn "${device_id}" log show --style compact --last 15m \
               --predicate 'process == "Runner" OR eventMessage CONTAINS "dev.xpa.calarm"' \
               > "${SMOKE_ARTIFACT_ROOT}/logs/ios-simctl-log-show${suffix}.log" 2>&1 || true
-            xcrun simctl io "${device_id}" screenshot "${SMOKE_ARTIFACT_ROOT}/logs/ios-screenshot${suffix}.png" \
+            run_with_timeout 60 xcrun simctl io "${device_id}" screenshot "${SMOKE_ARTIFACT_ROOT}/logs/ios-screenshot${suffix}.png" \
               > "${SMOKE_ARTIFACT_ROOT}/logs/ios-screenshot${suffix}.log" 2>&1 || true
           }
 
@@ -753,8 +754,8 @@ jobs:
             collect_smoke_diagnostics "-attempt1"
             cp "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test.log" \
               "${SMOKE_ARTIFACT_ROOT}/logs/ios-native-smoke-test-attempt1.log"
-            xcrun simctl shutdown "${device_id}" || true
-            xcrun simctl boot "${device_id}" || true
+            run_with_timeout 120 xcrun simctl shutdown "${device_id}" || true
+            run_with_timeout 120 xcrun simctl boot "${device_id}" || true
             run_with_timeout 300 xcrun simctl bootstatus "${device_id}" -b || true
           done
           reason="${reason}${retry_note}"
