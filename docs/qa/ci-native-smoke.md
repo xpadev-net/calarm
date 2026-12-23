@@ -6,7 +6,7 @@ Wave 8 Task_5 adds hosted simulator/emulator smoke coverage for the native alarm
 
 - Baseline CI remains in `.github/workflows/baseline-ci.yml` as the ordinary pull request validation for `flutter pub get`, `dart format --set-exit-if-changed .`, `flutter analyze`, and `flutter test`.
 - Native Smoke CI is in `.github/workflows/native-smoke.yml` and runs on pull requests touching native smoke areas, on a weekly schedule, and by manual dispatch.
-- Native Smoke CI uploads `android-native-smoke` and `ios-native-smoke` artifacts containing Flutter logs, native build logs, simulator/emulator logs, optional screenshots, and per-platform Markdown summaries.
+- Native Smoke CI uploads `android-native-smoke`, `ios-native-smoke`, and `ios-runner-tests` artifacts containing Flutter logs, native build logs, simulator/emulator logs, optional screenshots, and per-platform Markdown summaries.
 - Release Distribution Artifacts is in `.github/workflows/release-distribution.yml` and attaches `calarm-android-validation-debug.apk` to a GitHub Release for Android real-device validation. The same workflow has an opt-in guarded TestFlight internal-testing upload job for iOS. These are distribution setup only; they do not replace Native Smoke CI or approve any real-device runtime gate.
 
 ## Wave 14 Release Evidence Snapshot
@@ -82,12 +82,12 @@ Smoke steps when supported:
 
 - Resolve Flutter dependencies.
 - Record Xcode, simulator SDK, and simulator runtime inventory.
-- Build the iOS simulator app.
 - Boot the closest available simulator, preferring iOS 26+.
-- Run `integration_test/native_alarm_smoke_test.dart`.
+- Run `integration_test/native_alarm_smoke_test.dart`, which builds the app, in the `iOS simulator native smoke` job.
+- Run the `RunnerTests` XCTest suite in the separate `iOS RunnerTests` job, in parallel with the smoke job; XCTest failure or timeout fails that job.
 - Parse the machine-readable smoke outcome from the test log and keep the summary `BLOCKED` unless schedule, cancel, test-alarm, and cleanup cancel semantics all succeed.
-- Treat hosted simulator permission-missing paths and runtime smoke timeouts as bounded `BLOCKED` evidence instead of failing the workflow after the simulator build has already passed. Ordinary non-timeout test failures still fail CI. This preserves build and log evidence while keeping the iOS 26+ real-device runtime gate blocked.
-- Upload Flutter logs, `simctl` logs, and a screenshot when available.
+- Treat hosted simulator permission-missing paths and runtime smoke timeouts as bounded `BLOCKED` evidence instead of failing the workflow after the simulator build has already passed. A timeout before the build finishes fails CI. Ordinary non-timeout test failures still fail CI. This preserves build and log evidence while keeping the iOS 26+ real-device runtime gate blocked.
+- Upload Flutter logs, `simctl` logs, app log entries, and a screenshot when available.
 
 Release status: iOS CI simulator evidence does not approve real-device iOS 26+ wake delivery, lock/terminated behavior, Silent/Focus behavior, or full-screen stop UI. Those gates remain release-blocking until real-device QA explicitly passes.
 
