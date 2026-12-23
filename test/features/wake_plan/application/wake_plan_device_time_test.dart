@@ -103,6 +103,57 @@ void main() {
       expect(exception.originalDay, deviceDay.addDays(7));
     });
 
+    Future<AlarmOccurrence> turnOffFirstAlarm() async {
+      final row = (await repository.fetchOccurrencesForPlan('plan-1'))
+          .singleWhere(
+            (row) =>
+                plan().instantOf(row.scheduledAt) ==
+                DateTime(2026, 7, 6, 23, 15),
+          );
+      final result = await service.setOccurrenceEnabled(
+        wakePlanId: 'plan-1',
+        occurrenceId: row.id,
+        enabled: false,
+      );
+      expect(result.status, AlarmOccurrenceToggleStatus.disabled);
+      gateway.scheduledRequests.clear();
+      return row;
+    }
+
+    test('keeps an alarm turned off at its instant', () async {
+      await turnOffFirstAlarm();
+
+      await service.editPlan(
+        plan(repeatRule: RepeatRule.weekly({Weekday.monday})).copyWith(
+          targetTime: TimeOfDayMinutes.fromHourMinute(hour: 23, minute: 25),
+          timeZoneId: deviceTimeZoneRequest,
+        ),
+      );
+
+      expect(
+        gateway.scheduledRequests.map((request) => request.scheduledAt).toSet(),
+        {
+          DateTime(2026, 7, 6, 23, 10),
+          DateTime(2026, 7, 6, 23, 20),
+          DateTime(2026, 7, 6, 23, 25),
+        },
+      );
+    });
+
+    test('does not turn off another instant with the same numbers', () async {
+      final turnedOff = await turnOffFirstAlarm();
+
+      // The device time entered reads like the old plan zone time did.
+      await service.editPlan(
+        plan().copyWith(timeZoneId: deviceTimeZoneRequest),
+      );
+
+      expect(
+        gateway.scheduledRequests.map((request) => request.scheduledAt),
+        contains(turnedOff.scheduledAt.toDateTime()),
+      );
+    });
+
     test('keeps its instants when saved in its own zone', () async {
       await service.editPlan(plan().copyWith(soundId: 'other'));
 

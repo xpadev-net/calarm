@@ -1809,6 +1809,88 @@ class WakePlanService {
     );
   }
 
+  /// Moves the alarms the user turned off in [from]'s zone to the ids they have
+  /// in [to]'s, so each stays off at its instant and at no other. Returns the
+  /// previous row of every id written, or null where there was none.
+  Future<Map<String, AlarmOccurrence?>> _moveDisabledOccurrences({
+    required WakePlan from,
+    required WakePlan to,
+    required DateTime now,
+  }) async {
+    final existing = {
+      for (final row in await _store.fetchOccurrencesForPlan(from.id))
+        row.id: row,
+    };
+    final written = <String, AlarmOccurrence>{};
+    final upcoming = <DateTime>[];
+    for (final row in existing.values) {
+      if (!row.isUserDisabled) {
+        continue;
+      }
+      final instant = from.instantOf(row.scheduledAt);
+      if (instant.isAfter(now)) {
+        upcoming.add(instant);
+      } else if (!to.instantOf(row.scheduledAt).isAfter(now)) {
+        continue;
+      }
+      // There is no deleting a row; a cancelled one no longer suppresses.
+      written[row.id] = row.copyWith(
+        status: AlarmOccurrenceStatus.cancelled,
+        updatedAt: now,
+      );
+    }
+    for (final instant in upcoming) {
+      final scheduledAt = to.wallClockAt(instant);
+      final id = _occurrenceId(wakePlanId: to.id, scheduledAt: scheduledAt);
+      final row = written[id] ?? existing[id];
+      written[id] = row == null
+          ? AlarmOccurrence(
+              id: id,
+              wakePlanId: to.id,
+              scheduledAt: scheduledAt,
+              status: AlarmOccurrenceStatus.userDisabled,
+              createdAt: now,
+              updatedAt: now,
+            )
+          : row.copyWith(
+              status: AlarmOccurrenceStatus.userDisabled,
+              platformAlarmId: null,
+              firedAt: null,
+              dismissedAt: null,
+              failureReason: null,
+              updatedAt: now,
+            );
+    }
+    if (written.isNotEmpty) {
+      await _store.saveAlarmOccurrences(written.values);
+    }
+    return {for (final id in written.keys) id: existing[id]};
+  }
+
+  Future<void> _restoreMovedOccurrences(
+    String wakePlanId,
+    Map<String, AlarmOccurrence?> rowsBeforeMove,
+    DateTime now,
+  ) async {
+    final current = await _store.fetchOccurrencesForPlan(wakePlanId);
+    await _store.saveAlarmOccurrences([
+      for (final row in current)
+        if (rowsBeforeMove.containsKey(row.id))
+          (rowsBeforeMove[row.id] ??
+                  row.copyWith(
+                    status: AlarmOccurrenceStatus.cancelled,
+                    platformAlarmId: null,
+                    failureReason: null,
+                  ))
+              .copyWith(
+                // Generations only move forward.
+                reservationId: row.reservationId,
+                reservationGeneration: row.reservationGeneration,
+                updatedAt: now,
+              ),
+    ]);
+  }
+
   Future<void> _replaceExceptions({
     required List<WakePlanOccurrenceException> remove,
     required List<WakePlanOccurrenceException> save,
@@ -1838,12 +1920,17 @@ class WakePlanService {
           : plan.timeZoneId ?? previousPlan?.timeZoneId,
     );
     await _store.saveWakePlan(pendingPlan);
-    final rezonedExceptions =
+    // Set when the series is about to be read in another zone than before.
+    final rezonedFrom =
         previousPlan != null &&
             previousPlan.timeZoneId != null &&
             pendingPlan.timeZoneId != previousPlan.timeZoneId
-        ? await _moveExceptionsToDeviceTime(previousPlan, now)
+        ? previousPlan
         : null;
+    final rezonedExceptions = rezonedFrom == null
+        ? null
+        : await _moveExceptionsToDeviceTime(rezonedFrom, now);
+    var rowsBeforeMove = <String, AlarmOccurrence?>{};
     final droppedExceptions = await _resolveEditedExceptions(
       wakePlanId: pendingPlan.id,
       repeatRule: pendingPlan.repeatRule,
@@ -1867,6 +1954,9 @@ class WakePlanService {
           remove: rezonedExceptions.rezoned,
           save: rezonedExceptions.original,
         );
+      }
+      if (restorePreviousZone && rowsBeforeMove.isNotEmpty) {
+        await _restoreMovedOccurrences(pendingPlan.id, rowsBeforeMove, now);
       }
     }
 
@@ -1934,6 +2024,13 @@ class WakePlanService {
       );
     }
 
+    if (rezonedFrom != null) {
+      rowsBeforeMove = await _moveDisabledOccurrences(
+        from: rezonedFrom,
+        to: pendingPlan,
+        now: now,
+      );
+    }
     final scheduleResult = await _generateAndSchedule(
       plan: pendingPlan,
       now: now,

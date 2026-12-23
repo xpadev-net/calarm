@@ -65,21 +65,44 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
 
   DateTime get _currentNow => widget.clock?.call() ?? DateTime.now();
 
-  /// Whether an edited plan keeps its own zone, days and time, because the
-  /// user has not changed them from the device-time view of them.
-  bool get _keepsPlanTime =>
+  /// Whether an edited plan keeps its own zone and time. Only a new time of day
+  /// makes it adopt the device zone, so that changing days moves no instant.
+  bool get _keepsPlanZone =>
       widget.existingWakePlan?.timeZoneId != null &&
-      _targetTime == _initialTargetTime &&
-      _repeatOption == _initialOption &&
-      _setEquals(_selectedWeekdays, _initialSelectedWeekdays);
+      _targetTime == _initialTargetTime;
+
+  /// The rule to store when [_keepsPlanZone]: the days chosen as the device
+  /// shows them, named as the plan zone does.
+  RepeatRule _planZoneRepeatRule() {
+    if (_repeatOption == _initialOption &&
+        _setEquals(_selectedWeekdays, _initialSelectedWeekdays)) {
+      return widget.existingWakePlan!.repeatRule;
+    }
+    if (_repeatOption == _RepeatOption.oneTime) {
+      return RepeatRule.oneTime(_planDayShownOn(_targetDay));
+    }
+    return _buildRepeatRule().shiftedBy(-_deviceDayShift);
+  }
+
+  /// The plan day whose target the device shows on [deviceDay]. The offset of a
+  /// single date can differ from [_deviceDayShift] around a DST transition.
+  CalendarDay _planDayShownOn(CalendarDay deviceDay) {
+    final plan = widget.existingWakePlan!;
+    final guess = deviceDay.addDays(-_deviceDayShift);
+    return [guess, guess.addDays(-1), guess.addDays(1)].firstWhere(
+      (day) => plan.deviceWallClock(day).day == deviceDay,
+      orElse: () => guess,
+    );
+  }
 
   bool get _canProduceFutureSchedule {
     if (_repeatOption != _RepeatOption.oneTime) {
       return true;
     }
-    final existing = widget.existingWakePlan;
-    final target = _keepsPlanTime
-        ? existing!.targetInstant(existing.repeatRule.oneTimeDate!)
+    final target = _keepsPlanZone
+        ? widget.existingWakePlan!.targetInstant(
+            _planZoneRepeatRule().oneTimeDate!,
+          )
         : _targetAt;
     return target.isAfter(_currentNow);
   }
@@ -448,12 +471,12 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
 
   WakePlan _buildWakePlan({required DateTime createdAt}) {
     final existingWakePlan = widget.existingWakePlan;
-    final keepsPlanTime = _keepsPlanTime;
-    final targetTime = keepsPlanTime
+    final keepsPlanZone = _keepsPlanZone;
+    final targetTime = keepsPlanZone
         ? existingWakePlan!.targetTime
         : _targetTime;
-    final repeatRule = keepsPlanTime
-        ? existingWakePlan!.repeatRule
+    final repeatRule = keepsPlanZone
+        ? _planZoneRepeatRule()
         : _buildRepeatRule();
 
     return WakePlan(
@@ -472,7 +495,7 @@ class _CreateWakePlanSheetState extends State<CreateWakePlanSheet> {
       updatedAt: createdAt,
       timeZoneId: existingWakePlan?.timeZoneId == null
           ? null
-          : keepsPlanTime
+          : keepsPlanZone
           ? existingWakePlan!.timeZoneId
           : deviceTimeZoneRequest,
     );
