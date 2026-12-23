@@ -1230,6 +1230,15 @@ final class AlarmKitBridge {
               pendingMirror.removeValue(forKey: latest.platformAlarmId)
               mirror[latest.platformAlarmId] = latest
               try? saveMirrorState(mirror, pending: pendingMirror)
+            } else if let inventory = try? nativeClientForAlarmKit().inventory(),
+              !inventory.contains(where: {
+                $0.platformAlarmId.caseInsensitiveCompare(latest.platformAlarmId) == .orderedSame
+              })
+            {
+              // It did not come back, so it is retired as it was before.
+              pendingMirror.removeValue(forKey: latest.platformAlarmId)
+              try? saveMirrorState(mirror, pending: pendingMirror)
+              try? persistRetirement(latest)
             }
           }
           throw error
