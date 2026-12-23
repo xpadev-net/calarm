@@ -339,12 +339,19 @@ class AlarmStopActivity : Activity() {
 
     private fun dismissCurrentAlarm() {
         if (!isRinging || alarmCleanedUp) return
-        val alarmId = platformAlarmId
-        if (
-            alarmId != null &&
-            !AlarmEventStore(this).appendDismissed(alarmId, System.currentTimeMillis())
-        ) {
-            Log.e(TAG, "Failed to persist a dismissed native alarm event.")
+        // One stop silences everything that is ringing: alarms a few minutes
+        // apart share this screen.
+        val store = AlarmStore(this)
+        val others = store.ringing().map { it.platformAlarmId } - setOfNotNull(platformAlarmId)
+        val now = System.currentTimeMillis()
+        (listOfNotNull(platformAlarmId) + others).forEach { alarmId ->
+            if (!AlarmEventStore(this).appendDismissed(alarmId, now)) {
+                Log.e(TAG, "Failed to persist a dismissed native alarm event.")
+            }
+        }
+        others.forEach { alarmId ->
+            store.remove(alarmId)
+            getSystemService(NotificationManager::class.java).cancel(alarmId.hashCode())
         }
         cleanupAlarm()
     }

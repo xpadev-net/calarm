@@ -1,6 +1,7 @@
 package dev.xpa.calarm
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -28,12 +29,19 @@ class AlarmSoundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val store = AlarmStore(this)
-        val ringing = store.all().filter { it.state == AlarmState.RINGING }
+        startPending = false
+        val ringing = currentlyRinging(this)
         val current = ringing.maxByOrNull { it.scheduledAtMillis }
         // A service started for the foreground has to enter it even when there
         // is nothing left to ring.
-        enterForeground(store, current)
-        if (current == null) {
+        val inForeground = try {
+            enterForeground(store, current)
+            true
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Failed to run the alarm sound service in the foreground.", error)
+            false
+        }
+        if (current == null || !inForeground) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -134,6 +142,24 @@ class AlarmSoundService : Service() {
     companion object {
         private const val TAG = "CalarmAlarmSound"
         private const val IDLE_NOTIFICATION_ID = 1
+        internal const val MAX_RINGING_MILLIS = 60L * 60 * 1000
+
+        private var startPending = false
+
+        /** Ringing rows, dropping any that were left behind long ago. */
+        private fun currentlyRinging(context: Context): List<AlarmRequest> {
+            val store = AlarmStore(context)
+            val oldest = System.currentTimeMillis() - MAX_RINGING_MILLIS
+            val (current, abandoned) = store.ringing().partition {
+                (it.ringingSinceMillis ?: it.scheduledAtMillis) >= oldest
+            }
+            abandoned.forEach {
+                store.remove(it.platformAlarmId)
+                context.getSystemService(NotificationManager::class.java)
+                    .cancel(it.platformAlarmId.hashCode())
+            }
+            return current
+        }
 
         private fun mayRunInForeground(context: Context): Boolean {
             return Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
@@ -148,13 +174,16 @@ class AlarmSoundService : Service() {
             val appContext = context.applicationContext
             val intent = Intent(appContext, AlarmSoundService::class.java)
             return try {
-                if (AlarmStore(context).all().none { it.state == AlarmState.RINGING }) {
-                    appContext.stopService(intent)
+                if (currentlyRinging(context).isEmpty()) {
+                    // Stopping a service before it has entered the foreground
+                    // crashes the app. A pending one stops itself instead.
+                    if (!startPending) appContext.stopService(intent)
                 } else if (!mayRunInForeground(appContext)) {
                     // Android 14 throws from startForeground in this case.
                     return false
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     appContext.startForegroundService(intent)
+                    startPending = true
                 } else {
                     appContext.startService(intent)
                 }

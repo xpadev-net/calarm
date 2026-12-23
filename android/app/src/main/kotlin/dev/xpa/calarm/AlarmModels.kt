@@ -27,6 +27,7 @@ data class AlarmRequest(
     val state: AlarmState = AlarmState.SCHEDULED,
     val indexInPlan: Int? = null,
     val totalInPlan: Int? = null,
+    val ringingSinceMillis: Long? = null,
 ) {
     init {
         require(reservationGeneration >= 0L) { "reservationGeneration must not be negative." }
@@ -72,6 +73,7 @@ data class AlarmRequest(
             .put("platformAlarmId", platformAlarmId)
             .put("updatedAtMillis", updatedAtMillis)
             .put("state", state.value)
+        ringingSinceMillis?.let { json.put("ringingSinceMillis", it) }
         indexInPlan?.let { json.put("indexInPlan", it) }
         totalInPlan?.let { json.put("totalInPlan", it) }
         return json
@@ -190,6 +192,7 @@ data class AlarmRequest(
                 state = AlarmState.fromValue(json.optString("state", AlarmState.SCHEDULED.value)),
                 indexInPlan = indexInPlan,
                 totalInPlan = totalInPlan,
+                ringingSinceMillis = if (json.has("ringingSinceMillis")) json.getLong("ringingSinceMillis") else null,
             )
         }
 

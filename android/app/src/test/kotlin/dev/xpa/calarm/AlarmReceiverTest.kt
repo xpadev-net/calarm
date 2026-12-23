@@ -807,6 +807,52 @@ class AlarmReceiverTest {
         assertTrue(AlarmStore(context).remove(request.platformAlarmId))
         service.onStartCommand(null, 0, 2)
         assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
+        service.onDestroy()
+        assertTrue(shadowVibrator().isCancelled)
+    }
+
+    @Test
+    fun `one stop dismisses every ringing alarm but no scheduled one`() {
+        val first = alarmRequest("android:plan:ringing-first", vibrationEnabled = true)
+        val second = alarmRequest("android:plan:ringing-second", vibrationEnabled = true)
+        val later = alarmRequest("android:plan:still-scheduled", vibrationEnabled = true)
+        listOf(first, second, later).forEach { assertTrue(AlarmStore(context).put(it)) }
+        assertTrue(AlarmStore(context).markRinging(first.platformAlarmId))
+        assertTrue(AlarmStore(context).markRinging(second.platformAlarmId))
+        val activity = Robolectric.buildActivity(
+            AlarmStopActivity::class.java,
+            AlarmIntents.stopActivityIntent(context, first.platformAlarmId),
+        ).setup().get()
+
+        swipeToDismissHandle(
+            activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as LinearLayout,
+        ).performClick()
+
+        assertTrue(AlarmStore(context).ringing().isEmpty())
+        assertNotNull(AlarmStore(context).get(later.platformAlarmId))
+        assertEquals(
+            setOf("${first.platformAlarmId}:dismissed", "${second.platformAlarmId}:dismissed"),
+            AlarmEventStore(context).fetch().events.map { it.eventId }.toSet(),
+        )
+    }
+
+    @Test
+    fun `an abandoned ringing row is dropped instead of ringing again`() {
+        val request = alarmRequest("android:plan:abandoned", vibrationEnabled = true)
+        assertTrue(
+            AlarmStore(context).put(
+                request.copy(
+                    state = AlarmState.RINGING,
+                    ringingSinceMillis =
+                        System.currentTimeMillis() - AlarmSoundService.MAX_RINGING_MILLIS - 1,
+                ),
+            ),
+        )
+
+        AlarmSoundService.refresh(context)
+
+        assertNull(Shadows.shadowOf(application).nextStartedService)
+        assertNull(AlarmStore(context).get(request.platformAlarmId))
     }
 
     @Test
