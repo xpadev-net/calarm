@@ -2518,7 +2518,8 @@ class WakePlanService {
           ]),
         );
       }
-      if (desiredBundle.hasActiveExceptions) {
+      if (desiredBundle.hasActiveExceptions ||
+          !_requiresFutureOccurrence(plan)) {
         return _successfulReconciliationResult(
           plan: plan,
           occurrences: const [],

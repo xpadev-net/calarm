@@ -456,6 +456,11 @@ void main() {
       expect(gateway.inventoryRows, isEmpty);
       final stored = await repository.fetchWakePlan(plan.id);
       expect(stored!.repeatRule.until, monday);
+      final reconciled = await subject.reconcileSchedules();
+      expect(
+        reconciled.every((r) => r.status == WakePlanSchedulingStatus.scheduled),
+        isTrue,
+      );
     });
 
     test('widening the window after shifting the time keeps alarms', () async {
